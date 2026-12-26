@@ -1,0 +1,1 @@
+Swaps Fallout 4’s dialogue wheel for a Fallout 3-style list so you can read the whole reply before you choose it. Same buttons, a lot less guesswork.

@@ -1,0 +1,13 @@
+I always liked being able to read through my replies in Fallout 3. In Fallout 4 I’d pick “Sarcastic” and just hope my character was about to say something funny.
+
+So I swapped the wheel for a simple list. You can read the full line before you pick it, and you still use the same buttons. If the game has a few different lines for one choice, the mod sticks with the one it showed you, even if you leave the menu open for a while.
+
+[b]Why use this over Full Dialogue Interface?[/b]
+
+I wanted a simpler, more modern alternative to [url=https://www.nexusmods.com/fallout4/mods/1235]Full Dialogue Interface[/url]. Fallout 4 already has the words for each reply, so the mod reads them straight from the game as you talk to someone. It all fits in one tiny 20 KiB plugin. There’s no need to replace the game’s menu or language files, which means fewer conflicts with other mods.
+
+[b]Getting started[/b]
+
+You’ll need the Steam version of Fallout 4 [b]1.11.240[/b] and [url=https://f4se.silverlock.org/]F4SE 0.7.9[/url]. Install the ZIP with your mod manager, enable it and launch the game through F4SE.
+
+The written line can differ a bit from the recording. If you see “Preview unavailable,” you can still pick the original reply.
