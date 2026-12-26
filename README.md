@@ -2,39 +2,24 @@
 
 [![Fallout 3 Dialogue](docs/nexus/fallout-3-dialogue-cover.png)](https://www.nexusmods.com/fallout4/mods/113245)
 
-**[Download on Nexus Mods](https://www.nexusmods.com/fallout4/mods/113245?tab=files)** · Fallout 4 Steam 1.11.240 · [F4SE 0.7.9](https://f4se.silverlock.org/)
+**[Download on Nexus Mods](https://www.nexusmods.com/fallout4/mods/113245?tab=files)**
 
-Fallout 3 Dialogue swaps Fallout 4’s dialogue wheel for a list so you can read the whole reply before you pick it. Now you can see what “Sarcastic” actually means. Short replies fit on one row, longer lines wrap, and the buttons stay the same.
+I always liked being able to read through my replies in Fallout 3. In Fallout 4 I’d pick “Sarcastic” and just hope my character was about to say something funny.
 
-If a choice has several possible voice lines, the mod remembers the one it showed you while you decide. Fallout 4 still handles speech checks, NPC responses and voice playback.
+So I swapped the wheel for a simple list. You can read the full line before you pick it, and you still use the same buttons. If the game has a few different lines for one choice, the mod sticks with the one it showed you, even if you leave the menu open for a while.
 
-## Why use this over Full Dialogue Interface?
+## How does it compare to other dialogue mods?
 
-I wanted a simpler, more modern alternative to [Full Dialogue Interface](https://www.nexusmods.com/fallout4/mods/1235). Fallout 4 already has the words for each reply, so the mod reads them straight from the game as you talk to someone. It fits in one 20 KiB plugin and leaves your menu and language files alone, which means fewer file conflicts.
+I wanted a simpler, more modern alternative to [Full Dialogue Interface](https://www.nexusmods.com/fallout4/mods/1235). Fallout 4 already has the words for each reply, so the mod reads them straight from the game as you talk to someone. It all fits in one tiny 20 KiB plugin. It leaves your language files alone.
+
+[Extended Dialogue Interface](https://www.nexusmods.com/fallout4/mods/27216) also shows full replies and lets modders add more than four choices. If you’re happy with the original four, this is a simpler option. It leaves the menu file alone, which may help avoid conflicts with other UI mods.
 
 ## Getting started
 
-Install the [release ZIP](https://www.nexusmods.com/fallout4/mods/113245?tab=files) with your mod manager and launch Fallout 4 through F4SE. The only game file is `F4SE/Plugins/F3dialog.dll`. There’s no ESP to enable. This build targets the versions listed above.
+You’ll need the Steam version of Fallout 4 **1.11.240** and [F4SE 0.7.9](https://f4se.silverlock.org/). Install the ZIP with your mod manager, enable it and launch the game through F4SE.
 
-To build from source on Linux, see the [build instructions](docs/development.md#linux-build). Run `make release` to create the mod archive and `make test` to check the resolver, layout and package.
+The written line can differ a bit from the recording. If you see “Preview unavailable,” you can still pick the original reply.
 
-## Controls
+If you run into a bug, please [open an issue on GitHub](https://github.com/Whackyorb/Fallout-3-Dialogue/issues). Let me know who you were talking to and what happened so I can try to reproduce it.
 
-Click a reply or use the default bindings below. Custom bindings may differ.
-
-| Row | Keyboard | Xbox controller | Original choice |
-| --- | --- | --- | --- |
-| 1 | 1 or ↑ | Y | Question |
-| 2 | 2 or ← | X | Neutral |
-| 3 | 3 or → | B | Negative |
-| 4 | 4 or ↓ | A | Positive |
-
-## Preview accuracy
-
-The plugin follows shared responses and joins multi-part lines. An [offline scan of the English game and DLC](docs/development.md#english-data-scan) found readable text for **15,353 of 15,834** candidate player records. This counts records, not how often you’ll see a particular choice in play.
-
-- **Preview unavailable** means the plugin couldn’t safely read the full line. The original prompt stays selectable.
-- The game’s written dialogue can differ from the recording. Modded quests and other languages may also vary.
-- A new topic, missing record or nonrandom response takes precedence over a saved random choice. The plugin clears the saved choices after selection or when a new menu opens.
-
-See the [developer guide](docs/development.md) for build instructions, tests and the separate diagnostic build.
+[Build instructions, tests and development notes](docs/development.md)
