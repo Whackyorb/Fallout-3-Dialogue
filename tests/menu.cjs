@@ -56,11 +56,12 @@ async function test() {
         page.on("pageerror", error => errors.push(String(error)));
         page.on("console", msg => {
             const text = msg.text();
+            if (process.env.DEBUG_MOVIE && /error|exception/i.test(text)) console.log(text.slice(0,800));
             if (process.env.DEBUG_MOVIE && text.includes("log_adapter")) console.log(text.split("color: ")[0].slice(0,280));
             if (text.includes("%cERROR") || text.includes("Failed:")) errors.push(text);
             const target = text.match(/target (\d+)/);
             if (target) y = Number(target[1]);
-            const match = text.match(/choice [0-3]|fixture passed|click passed/);
+            const match = text.match(/choice [0-3]|fixture passed|click passed|case change \d+/);
             if (match) events.push(match[0]);
         });
         await page.route("**/*", route => {
@@ -96,8 +97,14 @@ async function test() {
         assert.deepEqual(events, ["choice 0", "choice 1", "choice 2", "choice 3", "fixture passed"]);
         assert.ok(y > 0 && y < 720);
         await page.mouse.click(1224, 22); // dismiss software-renderer overlay if present
-        await page.mouse.move(480, y);
-        await page.waitForTimeout(500);
+        for (const [i, x] of [480, 1200, 480].entries()) {
+            await page.mouse.move(x, y);
+            for (let n = 0; n < 60 && !errors.length && events.length <= 5+i; ++n)
+                await page.waitForTimeout(50);
+            assert.deepEqual(errors, []);
+            assert.equal(events[5+i], "case change " + (i+1));
+        }
+        await page.waitForTimeout(150);
         const panel = await screenshot();
         // Sample both edges, key column and clear right margin on every row.
         // Exclude the antialiased perimeter and use an interior reference.
@@ -119,10 +126,11 @@ async function test() {
         }, new Uint8Array(panel));
         assert.ok(continuous, "uniform panel edges and no holes between rows");
         await page.mouse.click(480, y);
-        await page.waitForTimeout(500);
-        assert.deepEqual(events.slice(5), ["choice 2", "click passed"]);
+        for (let i = 0; i < 50 && !errors.length && !events.includes("click passed"); ++i)
+            await page.waitForTimeout(100);
+        assert.deepEqual(events.slice(8), ["choice 2", "click passed"]);
         assert.deepEqual(errors, []);
-        console.log("Menu callbacks, layout, keyboard/controller and mouse routing passed.");
+        console.log("Menu callbacks, layout, keyboard/controller, hover case and mouse routing passed.");
     } finally {
         await browser.close();
     }

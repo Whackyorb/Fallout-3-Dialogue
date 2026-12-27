@@ -1,0 +1,5 @@
+Added optional Mod Configuration Menu support. You can change the font size, colours, spacing, width and position of the list, hide the button icons or reset everything to defaults.
+
+You can now switch between ALL CAPS and Original. Original keeps the dialogue’s capitalisation when you hover over a reply and after you pick it.
+
+With dialogue subtitles on, the list now disappears as soon as you pick a reply so it doesn’t cover the subtitles. With them off, your chosen reply stays on screen briefly.

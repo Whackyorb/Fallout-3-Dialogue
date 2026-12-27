@@ -108,3 +108,12 @@ prompt:
 .section .gfxtest,"xr"
 .org 0x6bb0
     .byte 0x8b,0x42,0x08,0x25,0x8f,0,0,0,0x83,0xf8,6
+
+.section .subget,"xr"
+.org 0x470
+    movzx eax, byte ptr [rip+dialogueSubs]
+    ret
+.section .subpref,"rw"
+.org 0x240
+.global dialogueSubs
+dialogueSubs: .byte 0

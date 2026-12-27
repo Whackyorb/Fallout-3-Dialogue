@@ -9,6 +9,9 @@ using Byte = uint8_t;
 using Handle = void*;
 extern "C" {
 __declspec(dllimport) Byte* GetModuleHandleA(const char*);
+__declspec(dllimport) U32 GetPrivateProfileSectionA(const char*, char*, U32, const char*);
+__declspec(dllimport) int MultiByteToWideChar(U32, U32, const char*, int, wchar_t*, int);
+__declspec(dllimport) int CompareStringOrdinal(const wchar_t*, int, const wchar_t*, int, int);
 __declspec(dllimport) int VirtualProtect(void*, size_t, U32, U32*);
 __declspec(dllimport) int FlushInstructionCache(Handle, const void*, size_t);
 #ifdef F3_DIAGNOSTICS
@@ -18,6 +21,10 @@ __declspec(dllimport) int WriteFile(Handle, const void*, U32, U32*, void*);
 __declspec(dllimport) int CloseHandle(Handle);
 #endif
 }
+
+#ifdef F3_DIAGNOSTICS
+#include "mcm_diagnostics.h"
+#endif
 
 namespace {
 constexpr U32 runtime = 0x010b0f00;
@@ -105,6 +112,52 @@ struct Guard {
     ~Guard() { if (held) __atomic_store_n(&busy, 0u, __ATOMIC_RELEASE); }
 };
 
+Buffer captions[4];
+U32 keepCase;
+
+__declspec(noinline) void configure(ui::Options& options) {
+    if (GetModuleHandleA("mcm.dll")) {
+        options.padding = true;
+        char section[1536];
+        const U32 n = GetPrivateProfileSectionA("Main", section, sizeof section,
+                                                ".\\Data\\MCM\\Settings\\F3dialog.ini");
+        if (n && n < sizeof(section)-2) ui::parseSettings(options, section);
+    }
+    Guard lock;
+    if (!lock.held) { options.iCapitalisation = 0; return; }
+    if (options.iCapitalisation) for (auto& line : captions) line.clear();
+    __atomic_store_n(&keepCase, U32(options.iCapitalisation), __ATOMIC_RELEASE);
+}
+
+// Never replace a changed prompt or a game-expanded alias with a stale preview.
+__declspec(noinline) bool matches(const char* a, const char* b) {
+    wchar_t x[512], y[512];
+    const int nx = MultiByteToWideChar(65001, 8, a, -1, x, 512);
+    const int ny = MultiByteToWideChar(65001, 8, b, -1, y, 512);
+    return nx && ny && CompareStringOrdinal(x,nx,y,ny,1) == 2;
+}
+
+__declspec(noinline) void restoreCase(ui::Root& root, const ui::Surface& row, U32 slot) {
+    Buffer local;
+    {
+        Guard lock;
+        if (!lock.held || !captions[slot].size) return;
+        local.clear();
+        local.append(captions[slot].bytes);
+    }
+    ui::Value label;
+    if (!root.get(&label, row.text)) return;
+    const char* current = label.asString();
+    if (!current) return;
+    const char *a = current, *b = local.bytes;
+    while (*a && *a == *b) { ++a; ++b; }
+    if (*a == *b || !matches(current, local.bytes)) return;
+    ui::Value restored;
+    restored.type = 6;
+    restored.object = local.bytes;
+    root.set(row.text, &restored);
+}
+
 void resetPage() {
     Guard lock;
     if (lock.held) page = {};
@@ -185,6 +238,13 @@ void setPreview(void* target, const char* prompt, const Info* info, U32 slot) {
     using Assign = void (*)(void*, const char*, size_t);
     reinterpret_cast<Assign>(base + assignString)(target, auditOnly ? prompt : line, 0);
     displayed(slot, id, result);
+    if (slot < 4 && __atomic_load_n(&keepCase, __ATOMIC_ACQUIRE)) {
+        Guard lock;
+        if (lock.held) {
+            captions[slot].clear();
+            if (line == text.bytes) captions[slot].append(line);
+        }
+    }
     ui::promptsChanged();
     logLine("prompt-ready", slot, id, "");
 }
@@ -193,13 +253,13 @@ bool decorate(ui::View* view, ui::Value*) {
 #ifdef F3_DIAGNOSTICS
     const auto state = ui::attach(view, [] { resetPage(); logLine("layout-start", 4, 0, ""); },
                                   [] { logLine("rows-sized", 4, 0, ""); },
-                                  [](const char* tag, U32 type) { logLine(tag, 4, type, ""); });
+                                  [](const char* tag, U32 type) { logLine(tag, 4, type, ""); }, configure);
     if (state != ui::Attach::unrelated)
         logLine(state == ui::Attach::watching ? "panel-watching" :
                 state == ui::Attach::panel ? "panel-ready" :
                 state == ui::Attach::arranged ? "layout-ready" : "original-menu", 4, 0, "");
 #else
-    ui::attach(view, resetPage);
+    ui::attach(view, resetPage, nullptr, nullptr, configure);
 #endif
     return true;
 }
@@ -260,7 +320,7 @@ struct Call {
 
 extern "C" {
 __declspec(dllexport) PluginVersion F4SEPlugin_Version = {
-    1, 11, "F3dialog", "F3dialog", 0, 0, {runtime}, 0x790, {}, {}
+    1, 19, "F3dialog", "F3dialog", 0, 0, {runtime}, 0x790, {}, {}
 };
 
 __declspec(dllexport) bool F4SEPlugin_Load(const Interface* api) {
@@ -272,6 +332,11 @@ __declspec(dllexport) bool F4SEPlugin_Load(const Interface* api) {
     diagnostic = tracing || GetFileAttributesA("Data\\F4SE\\Plugins\\F3dialog.debug") != UINT32_MAX;
 #endif
     if (!base || !compatible()) return false;
+    ui::restoreCase = restoreCase;
+    // Steam 1.11.240 getter for bDialogueSubtitles:Interface. Read the
+    // live preference so profile overrides and in-game toggles take effect.
+    if (matches(0x107e470, "\x0f\xb6\x05\xc9\xcd\xeb\x01\xc3"))
+        ui::dialogueSubtitles = base + 0x2f3b240;
     auto* pool = static_cast<Trampoline*>(api->query(7));
     if (!pool || !pool->version || !pool->allocateBranch) return false;
     const size_t size = 56;
@@ -299,7 +364,10 @@ __declspec(dllexport) bool F4SEPlugin_Load(const Interface* api) {
             !scaleform->registerPlugin("F3dialog", decorate))
             logLine("original-menu", 4, 0, "");
     }
-    logLine(auditOnly ? "audit" : "active-0.2.0", 4, 0, "");
+#ifdef F3_DIAGNOSTICS
+    mcm_debug::start(base);
+#endif
+    logLine(auditOnly ? "audit" : "active-0.3.0", 4, 0, "");
     return true;
 }
 

@@ -13,6 +13,7 @@ size_t reads, writes, failGet, failSet, wrongType;
 std::map<std::string, int> state;
 
 bool get(Root*, Value* value, const char* path) {
+    if (reads == count) return false;
     const auto i = reads++;
     assert(writes == 0 && i < count && std::strcmp(layout[i].path, path) == 0);
     if (i == failGet) return false;
@@ -31,11 +32,20 @@ bool set(Root*, const char* path, const Value* value, U32 mode) {
 }
 }
 
+static bool customSet(Root*, const char* path, const Value* v, U32) {
+    std::printf("    %s = ", path);
+    if (v->type == 2) std::puts(v->boolean ? "true;" : "false;");
+    else if (v->type == 5) std::printf("%.5f;\n", v->number);
+    else std::printf("%d;\n", v->integer);
+    return true;
+}
 static bool emit;
 static size_t calls;
+static int fillColors[3];
 static bool draw(Root*, const char* path, Value*, const Value* args, U32 n) {
     assert(std::strstr(path, ".Holder.graphics."));
     if (!std::strstr(path, ".clear")) assert(n == (calls%3 == 0 ? 1u : calls%3 == 1 ? 4u : 0u));
+    if (n == 1) fillColors[(calls/3)%3] = args[0].integer;
     if (n || !std::strstr(path, ".clear")) ++calls;
     if (emit) std::printf("    %s(", path);
     for (U32 i = 0; i < n; ++i) {
@@ -117,7 +127,8 @@ int main(int argc, char** argv) {
     methods[0x39] = reinterpret_cast<void*>(draw);
     emit = argc == 2 && std::strcmp(argv[1], "--fixture") == 0;
     if (emit) {
-        std::puts("class Layout { public static function apply(root:Dynamic) {");
+        std::printf("class Layout { public static inline var renderPriority = %d;\n", renderPriority);
+        std::puts("public static function apply(root:Dynamic) {");
         for (const auto& entry : layout) {
             std::printf("    %s = ", entry.path);
             if (entry.flag) std::puts(state.at(entry.path) ? "true;" : "false;");
@@ -133,7 +144,24 @@ int main(int argc, char** argv) {
     sample(root, "compact", false, 30.45, 34);
     sample(root, "pad", true, 54.9, 56);
     sample(root, "three", false, 79.35, 78);
-    if (emit) std::puts("} }");
+    if (emit) {
+        std::puts("} public static function custom(root:Dynamic) {");
+        methods[0x32] = reinterpret_cast<void*>(get);
+        methods[0x31] = reinterpret_cast<void*>(customSet);
+        reads = writes = 0;
+        assert(attach(&view, nullptr, nullptr, nullptr, [](Options& o) {
+            o.iFontSize = 105;
+            o.padding = true;
+            o.iLeft = 10;
+            o.iRight = 20;
+            o.iSpacing = 10;
+            o.bIcons = 0;
+            o.sBackground = 0x112233;
+        }) == Attach::panel);
+        methods[0x32] = reinterpret_cast<void*>(measure);
+        methods[0x31] = reinterpret_cast<void*>(moveRow);
+        std::puts("} }");
+    }
     // Live PC arrow icons measure about 26 local units. Check the static
     // fallback as well as the frame-adjusted layout against both origins.
     emit = false;
@@ -158,4 +186,38 @@ int main(int argc, char** argv) {
         assert(r.buttonX + metrics[s.textX] == s.left + 60);
         assert(r.buttonX + metrics[s.holderX] + r.iconX + 13 == s.left + 22.5);
     }
+
+    Options o;
+    assert(!o.customTextColors() && !o.iCapitalisation);
+    assert(o.sBackground == 0x091b0f && o.sColumn == 0x142f1e);
+    o.padding = true;
+    parseSettings(o, "iLeft=10\0iRight=20\0iBottom=25\0iFontSize=125\0iSpacing=10\0"
+                     "bIcons=0\0iOpacity=0\0iMenuOpacity=15\0iCapitalisation=2\0sText=-1,1,2\0sHighlight=#1x\0"
+                     "bCustomColors=0\0sBackground=12, 34, 56\0sColumn=#ab03FE\0");
+    assert(!o.iCapitalisation && !o.customTextColors());
+    assert(o.sBackground == 0x0c2238 && o.sColumn == 0xab03fe);
+    assert(configured(6, o).value == 0x0c2238);
+    parseSettings(o, "sText=256,0,0\0sText=#1234567\0sText=1,2\0sText=1,2,3,4\0iLeft=95\0");
+    assert(o.sText == 0xffffff && o.iLeft == 10);
+    assert(o.width() == 796 && configured(5,o).value == 761 && configured(7,o).value);
+    assert(o.origin(-980) == 128 - 640 + 980*1.125);
+    assert(o.bottom() == 72);
+    calls = 0;
+    Geometry custom{};
+    assert(reflow(root, custom, o) && calls == 24);
+    assert(custom.rows[3].y == 72-43-10);
+    for (int i = 0; i < 4; ++i)
+        assert(custom.rows[i].buttonX + metrics[surfaces[i].textX] == surfaces[i].left+15);
+    o.bIcons = 1;
+    calls = 0;
+    assert(paintRow(root, surfaces[0], 50, o) && calls == 9);
+    assert(fillColors[0] == 0x0c2238 && fillColors[1] == 0xab03fe && fillColors[2] == 0x80bf8e);
+    parseSettings(o, "sHighlight=#FFD764\0");
+    assert(o.customTextColors() && o.color(true) == 0xffd764 && o.color(false) == 0xffffff);
+    parseSettings(o, "sHighlight=255,255,255\0");
+    assert(!o.customTextColors());
+    parseSettings(o, "sText=10,20,30\0");
+    assert(o.customTextColors() && o.color(false) == 0x0a141e && o.color(true) == 0xffffff);
+    parseSettings(o, "sText=#ffffff\0");
+    assert(!o.customTextColors());
 }

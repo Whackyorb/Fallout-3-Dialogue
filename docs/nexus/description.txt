@@ -4,7 +4,7 @@ So I swapped the wheel for a simple list. You can read the full line before you 
 
 [b]How does it compare to other dialogue mods?[/b]
 
-I wanted a simpler, more modern alternative to [url=https://www.nexusmods.com/fallout4/mods/1235]Full Dialogue Interface[/url]. Fallout 4 already has the words for each reply, so the mod reads them straight from the game as you talk to someone. It all fits in one tiny 20 KiB plugin. It leaves your language files alone.
+I wanted a simpler, more modern alternative to [url=https://www.nexusmods.com/fallout4/mods/1235]Full Dialogue Interface[/url]. Fallout 4 already has the words for each reply, so the mod reads them straight from the game as you talk to someone. That keeps the download small and leaves your language files alone.
 
 [url=https://www.nexusmods.com/fallout4/mods/27216]Extended Dialogue Interface[/url] also shows full replies and lets modders add more than four choices. If you’re happy with the original four, this is a simpler option. It leaves the menu file alone, which may help avoid conflicts with other UI mods.
 
@@ -13,5 +13,13 @@ I wanted a simpler, more modern alternative to [url=https://www.nexusmods.com/fa
 You’ll need the Steam version of Fallout 4 [b]1.11.240[/b] and [url=https://f4se.silverlock.org/]F4SE 0.7.9[/url]. Install the ZIP with your mod manager, enable it and launch the game through F4SE.
 
 The written line can differ a bit from the recording. If you see “Preview unavailable,” you can still pick the original reply.
+
+With dialogue subtitles on, the list disappears as soon as you pick a reply so the two don’t overlap. With them off, your reply stays on screen briefly.
+
+[b]Changing the look[/b]
+
+If you use [url=https://www.nexusmods.com/fallout4/mods/21497]Mod Configuration Menu[/url], open [b]Fallout 3 Dialogue[/b] to change the font size, colours, spacing and position of the list or hide the button icons. Set [b]Capitalisation[/b] to [b]Original[/b] if you’d rather read your replies in mixed case.
+
+Changes apply the next time you open a conversation. MCM is optional. Without it you get the same layout and all caps as before.
 
 You can find the source code on [url=https://github.com/Whackyorb/Fallout-3-Dialogue]GitHub[/url]. If you run into a bug, please [url=https://github.com/Whackyorb/Fallout-3-Dialogue/issues]open an issue there[/url]. Let me know who you were talking to and what happened so I can try to reproduce it.

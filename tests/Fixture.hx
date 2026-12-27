@@ -75,6 +75,20 @@ class Fixture {
         var root = menu.parent;
         var longReply = lines[2];
         var frame = 0;
+        var caseChanges = 0;
+        var target:Dynamic = widgets[2].Holder.Button_mc;
+        var reply:TextField = target.textField_tf;
+        // Repeat the native listener's registration against the real movie.
+        // Check the physical mouse transition both at render and on the next tick.
+        root.stage.addEventListener(Event.RENDER, function(_) {
+            if (frame < 123 || calls.length == 5 || reply.text == lines[2]) return;
+            check(reply.text == lines[2].toUpperCase(), "stock button redrew capitals");
+            reply.text = lines[2];
+            if (target.bMouseOver == (caseChanges % 2 == 0)) {
+                ++caseChanges;
+                Lib.trace("case change " + caseChanges);
+            }
+        }, false, Layout.renderPriority);
         Lib.current.addEventListener(Event.ENTER_FRAME, function tick(_) {
             frame++;
             if (frame == 12) Layout.mixed(root);
@@ -99,6 +113,16 @@ class Fixture {
                     check(calls.length == i+1 && calls[i] == i, "release mapping");
                 }
                 menu.HideButtonHelp();
+            }
+            if (frame == 30) {
+                for (i in 0...4) {
+                    check(widgets[i].currentLabel == (i == 3 ? "slowHideButton" : "hideButton"), "selection timeline");
+                    check((widgets[i].Holder.alpha >= 0.99) == (i == 3), "first row held");
+                }
+            }
+            if (frame == 45) {
+                check(widgets[3].currentLabel == "slowHideButton", "chosen reply lingers");
+                for (i in 0...3) check(widgets[i].Holder.alpha == 0, "other rows hidden");
             }
             if (frame == 97) {
                 for (i in 0...4) check(widgets[i].Holder.alpha == 0, "fade ended");
@@ -130,11 +154,28 @@ class Fixture {
             if (frame == 119) Layout.mixed(root);
             if (frame == 123) {
                 verify(false);
+                reply.text = lines[2];
                 Lib.trace("fixture passed");
             }
+            if (frame > 123 && calls.length == 4)
+                check(reply.text == lines[2], "original case after redraw");
             if (calls.length == 5) {
                 check(calls[4] == 2, "mouse routing");
                 Lib.current.removeEventListener(Event.ENTER_FRAME, tick);
+                Layout.custom(root);
+                for (i in 0...4) {
+                    var button:Dynamic = widgets[i].Holder.Button_mc;
+                    var label:TextField = button.textField_tf;
+                    label.text = lines[i];
+                    label.textColor = 0xffd764;
+                    check(label.text == lines[i] && label.textColor == 0xffd764, "case and color");
+                    check(!button.IconHolderInstance.IconAnimInstance.visible, "icons hidden");
+                    check(widgets[i].alpha == 1, "stock row opacity");
+                    var left = i >= 2 ? -980 : -40;
+                    check(Math.abs(640 + widgets[i].x + left * widgets[i].scaleX - 128) < 0.2, "left padding");
+                    check(label.background && label.backgroundColor == 0x112233 && label.width == 913, "custom background and width");
+                    check(Math.abs(widgets[i].scaleX - 0.945) < 0.001 && button.y > 5, "scale and spacing");
+                }
                 Lib.trace("click passed");
             }
         });

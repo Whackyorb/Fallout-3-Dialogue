@@ -12,7 +12,7 @@ const Info* mockSelection(const unsigned char*, void*, void*);
 const Info* mockRoll(const unsigned char*, void*, void*, U32);
 const Info* mockRollA(const unsigned char*, void*, void*, U32);
 extern const Info *rolled, *saved;
-extern unsigned char pool[];
+extern unsigned char pool[], dialogueSubs;
 }
 
 static unsigned char* allocate(U32 plugin, size_t bytes) {
@@ -41,6 +41,7 @@ static bool equal(const char* a, const char* b) {
 }
 static constexpr size_t changes = sizeof(ui::layout)/sizeof(ui::layout[0]);
 static size_t reads, writes;
+static ui::Options expected;
 static bool mockGet(ui::Root*, ui::Value* output, const char* path) {
     if (reads >= changes || !equal(path, ui::layout[reads].path)) return false;
     output->type = ui::layout[reads++].flag ? 2 : 5;
@@ -48,7 +49,7 @@ static bool mockGet(ui::Root*, ui::Value* output, const char* path) {
 }
 static bool mockSet(ui::Root*, const char* path, const ui::Value* value, U32 mode) {
     if (reads != changes || writes >= changes || mode != 0) return false;
-    const auto& property = ui::layout[writes];
+    const auto property = ui::configured(writes, expected);
     if (!equal(path, property.path) || value->type != (property.flag ? 2u : property.percent ? 5u : 3u)) return false;
     if (property.percent) {
         if (value->number != property.value / 100.0) return false;
@@ -56,16 +57,19 @@ static bool mockSet(ui::Root*, const char* path, const ui::Value* value, U32 mod
     ++writes;
     return true;
 }
-static ui::Handler* listener;
+static ui::Listener *listener, *redraw;
+static bool rejectRender;
 static double replyHeight = 30.45;
 static double top;
 static U32 moves;
 static double fade = 1;
+static int chosen = -1;
+static char slow[] = "slowHideButton", fast[] = "hideButton";
 static bool panel = true;
 static bool down;
 static U32 measurements, queries;
 static double platform;
-static void create(ui::Root*, ui::Value* value, ui::Handler* fn, void*) {
+static void create(ui::Root*, ui::Value* value, ui::Listener* fn, void*) {
     ++fn->references;
     value->type = 8;
     value->object = fn;
@@ -74,10 +78,21 @@ static bool invoke(ui::Root*, const char* name, ui::Value*, const ui::Value* arg
     if (equal(name, "root.Menu_mc.addEventListener")) {
         if (n != 2 || args[0].type != 6 || !equal(static_cast<char*>(args[0].object), "enterFrame")
             || args[1].type != 8) return false;
-        listener = static_cast<ui::Handler*>(args[1].object);
+        listener = static_cast<ui::Listener*>(args[1].object);
+    } else if (equal(name, "root.stage.addEventListener")) {
+        if (rejectRender || n != 4 || args[0].type != 6 || !equal(static_cast<char*>(args[0].object), "render")
+            || args[1].type != 8 || args[2].type != 2 || args[2].boolean
+            || args[3].type != 3 || args[3].integer >= 0) return false;
+        redraw = static_cast<ui::Listener*>(args[1].object);
     }
     return true;
 }
+static bool hovered;
+static char original[] = "Open the gate.";
+static char upper[] = "OPEN THE GATE.";
+static char unrelated[] = "OTHER REPLY";
+static char* caption = upper;
+static int restored, tint = 0xffffff;
 static bool measure(ui::Root*, ui::Value* output, const char* path) {
     ++queries;
     output->type = 5;
@@ -88,7 +103,18 @@ static bool measure(ui::Root*, ui::Value* output, const char* path) {
         return true;
     }
     for (const auto& row : ui::surfaces) {
-        if (equal(path, row.alpha)) { output->number = fade; return true; }
+        if (equal(path, row.over)) { output->type = 2; output->boolean = hovered; return true; }
+        if (&row == &ui::surfaces[1]) {
+            if (equal(path, row.text)) { output->type = 6; output->object = caption; return true; }
+            if (equal(path, row.color)) { output->number = tint; return true; }
+        }
+        const bool selected = chosen >= 0 && &row == &ui::surfaces[chosen];
+        if (equal(path, row.animation)) {
+            output->type = 6;
+            output->object = selected ? slow : fast;
+            return true;
+        }
+        if (equal(path, row.alpha)) { output->number = selected ? 1 : fade; return true; }
         if (equal(path, row.pressed)) { output->type = 2; output->boolean = down; return true; }
         if (equal(path, row.textHeight)) output->number = &row == &ui::surfaces[1] ? replyHeight : 30.45;
         else if (equal(path, row.textX)) output->number = row.left == -980 ? -926 : 26;
@@ -107,7 +133,14 @@ static bool move(ui::Root*, const char* path, const ui::Value* value, U32) {
         panel = value->boolean;
         return true;
     }
+    if (equal(path, ui::surfaces[1].text)) {
+        if (value->type != 6 || !equal(static_cast<char*>(value->object), "Open the gate.")) return false;
+        caption = original;
+        ++restored;
+        return true;
+    }
     if (value->type != 5) return false;
+    if (equal(path, ui::surfaces[1].color)) tint = int(value->number);
     if (equal(path, ui::surfaces[0].rowY)) top = value->number;
     ++moves;
     return true;
@@ -117,7 +150,7 @@ static int test() {
     if (!dll) return 1;
     auto load = reinterpret_cast<bool(*)(Interface*)>(GetProcAddress(dll, "F4SEPlugin_Load"));
     auto* version = static_cast<U32*>(GetProcAddress(dll, "F4SEPlugin_Version"));
-    if (!version || version[0] != 1 || version[1] != 11 || version[132] != 0x010b0f00 || !load) return 2;
+    if (!version || version[0] != 1 || version[1] != 19 || version[132] != 0x010b0f00 || !load) return 2;
     Interface api{0x790, 0, 0, 0, query, handle};
     if (load(&api)) return 3;
     api.runtime = 0x010b0f00;
@@ -154,6 +187,29 @@ static int test() {
     const auto priorQueries = queries;
     for (int n=0; n<3000; ++n) listener->methods->invoke(listener,&event);
     if (queries - priorQueries != 6000 || measurements != firstLayout) return 43;
+    // Even without MCM, hide the list on confirmation with dialogue
+    // subtitles enabled. A press or an ordinary fade must not hide it.
+    dialogueSubs = 1;
+    down = true;
+    listener->methods->invoke(listener,&event);
+    if (!panel) return 60;
+    down = false;
+    for (int i=0; i<4; ++i) {
+        chosen = i;
+        fade = 0.9;
+        listener->methods->invoke(listener,&event);
+        if (panel) return 61;
+        fade = 0;
+        for (int n=0; n<10; ++n) listener->methods->invoke(listener,&event);
+        if (panel) return 62;
+        chosen = -1;
+        listener->methods->invoke(listener,&event);
+        if (!panel) return 63;
+        fade = 1;
+        for (int n=0; n<10; ++n) listener->methods->invoke(listener,&event);
+        if (!panel) return 64;
+    }
+    dialogueSubs = 0;
     platform = 1;
     for (int n=0; n<4; ++n) listener->methods->invoke(listener,&event);
     if (measurements == firstLayout) return 44;
@@ -299,6 +355,100 @@ static int test() {
         action[0xe0] = 2;
         saved = &info;
     }
+    expected.padding = true;
+    // The INI was present for all standalone tests above.
+    if (redraw || restored || tint != 0xffffff || !LoadLibraryA(".\\mcm.dll")) return 45;
+    reads = writes = 0;
+    methods[0x32] = reinterpret_cast<void*>(mockGet);
+    methods[0x31] = reinterpret_cast<void*>(mockSet);
+    if (!callback(&view, nullptr) || !listener->owner->options.iCapitalisation ||
+        !listener->owner->options.customTextColors() || listener->owner->options.sText != 0xffb1ff) return 46;
+    methods[0x32] = reinterpret_cast<void*>(measure);
+    methods[0x31] = reinterpret_cast<void*>(move);
+    mockMenu(out, "Yes", &info, 2);
+    for (int n=0; n<8; ++n) listener->methods->invoke(listener,&event);
+    if (restored != 1 || tint != 0xffb1ff || !redraw || redraw->owner != listener->owner) return 47;
+    const int count = restored;
+    const auto idle = queries;
+    before = measurements;
+    for (int n=0; n<3000; ++n) listener->methods->invoke(listener,&event);
+    if (queries-idle != 33000 || measurements != before || restored != count) return 48;
+    // The button is still mixed case at enterFrame. Its render listener
+    // switches it to capitals later, before the low-priority callback.
+    for (int i=0; i<4; ++i) {
+        hovered = !hovered;
+        listener->methods->invoke(listener,&event);
+        if (restored != count+i || tint != (hovered ? 0xffd764 : 0xffb1ff)) return 49;
+        caption = upper;
+        redraw->methods->invoke(redraw,&event);
+        if (restored != count+i+1 || caption != original) return 50;
+        redraw->methods->invoke(redraw,&event);
+        if (restored != count+i+1) return 51;
+    }
+    caption = unrelated;
+    hovered = true;
+    tint = 0xff0000;
+    listener->methods->invoke(listener,&event);
+    redraw->methods->invoke(redraw,&event);
+    if (restored != count+4 || tint != 0xff0000 || caption != unrelated) return 52;
+    // Original with default colours needs no hover polling once render works.
+    listener->owner->options.sText = listener->owner->options.sHighlight = 0xffffff;
+    const auto prior = queries;
+    for (int n=0; n<3000; ++n) listener->methods->invoke(listener,&event);
+    if (queries-prior != 9000 || measurements != before) return 53;
+    caption = upper;
+    redraw->methods->invoke(redraw,&event);
+    if (caption != original || restored != count+5) return 54;
+    // With dialogue subtitles off, the solitary chosen row stays visible
+    // and its late uppercase redraw must still be corrected.
+    fade = 0.9;
+    chosen = 1;
+    listener->methods->invoke(listener,&event);
+    caption = upper;
+    redraw->methods->invoke(redraw,&event);
+    if (caption != original || !panel) return 65;
+    fade = 0;
+    caption = upper;
+    listener->methods->invoke(listener,&event);
+    if (caption != original || !panel) return 66;
+    dialogueSubs = 1;
+    listener->methods->invoke(listener,&event);
+    if (panel) return 67;
+    // A new page may replace the outgoing one without a fully hidden frame.
+    chosen = -1;
+    fade = 1;
+    mockMenu(out, "Yes", &info, 2);
+    for (int n=0; n<6; ++n) listener->methods->invoke(listener,&event);
+    if (!panel) return 68;
+    dialogueSubs = 0;
+    // A prompt revision invalidates the previous movie's pending redraw.
+    mockMenu(out, "Yes", &info, 2);
+    caption = upper;
+    redraw->methods->invoke(redraw,&event);
+    if (caption != upper) return 55;
+    // Hold only the old render listener across movie replacement. Its slot
+    // must stay reserved, and its callback must ignore the new menu.
+    auto* late = redraw;
+    --listener->references;
+    rejectRender = true;
+    redraw = nullptr;
+    hovered = false;
+    reads = writes = 0;
+    methods[0x32] = reinterpret_cast<void*>(mockGet);
+    methods[0x31] = reinterpret_cast<void*>(mockSet);
+    if (!callback(&view,nullptr) || redraw || late->owner == listener->owner) return 56;
+    methods[0x32] = reinterpret_cast<void*>(measure);
+    methods[0x31] = reinterpret_cast<void*>(move);
+    mockMenu(out, "Yes", &info, 2);
+    for (int n=0; n<8; ++n) listener->methods->invoke(listener,&event);
+    if (caption != original) return 57;
+    hovered = true;
+    listener->methods->invoke(listener,&event);
+    caption = upper;
+    late->methods->invoke(late,&event);
+    if (caption != upper) return 58;
+    listener->methods->invoke(listener,&event);
+    if (caption != original) return 59;
     return 0;
 }
 extern "C" void start() { ExitProcess(test()); }
