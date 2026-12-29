@@ -1,7 +1,7 @@
 // Diagnostic build only. Observe first-chance faults without handling them.
 // The game and other plugins can recover from some of these events.
 #pragma once
-namespace mcm_debug {
+namespace faults {
 struct ExceptionRecord {
     U32 code, flags;
     void* nested;
@@ -29,7 +29,6 @@ U32 writing;
 Byte* game;
 Byte* plugin;
 Byte* extender;
-Byte* mcm;
 
 struct Line {
     char data[320];
@@ -51,7 +50,6 @@ struct Line {
         if (base == game) add("Fallout4");
         else if (base == plugin) add("F3dialog");
         else if (base == extender) add("F4SE");
-        else if (base == mcm && mcm) add("MCM");
         else hex(uintptr_t(base));
         add("+");
         hex(uintptr_t(address) - uintptr_t(base));
@@ -83,15 +81,14 @@ int observe(ExceptionPointers* p) {
 }
 
 void start(Byte* base) {
-    if (file || GetFileAttributesA("Data\\F4SE\\Plugins\\F3dialog.mcmdebug") == UINT32_MAX) return;
-    file = CreateFileA("F3dialog-MCM.log", 4, 3, nullptr, 4, 0x80, nullptr);
+    if (file || GetFileAttributesA("Data\\F4SE\\Plugins\\F3dialog.debug") == UINT32_MAX) return;
+    file = CreateFileA("F3dialog-faults.log", 4, 3, nullptr, 4, 0x80, nullptr);
     if (file == (Handle)-1) return;
     game = base;
     plugin = GetModuleHandleA("F3dialog.dll");
     extender = GetModuleHandleA("f4se_1_11_240.dll");
-    mcm = GetModuleHandleA("mcm.dll");
     Line row;
-    row.add("MCM diagnostic 0.3.0-diag tick=");
+    row.add("F3dialog 0.4.0-diag tick=");
     row.hex(GetTickCount());
     row.add(AddVectoredExceptionHandler(1, observe) ? " observer ready" : " observer unavailable");
     row.write();

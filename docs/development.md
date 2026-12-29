@@ -8,50 +8,67 @@ Fallout 4’s [record definitions in xEdit](https://github.com/TES5Edit/TES5Edit
 
 [The resolver](../src/dialogue.h) follows `DNAM` links and reads each `TESResponse` through the game’s localized text accessor in list order. It follows the current record even when the topic is randomized. It rejects groups, missing segments, long or cyclic chains and replies over 2,047 UTF-8 bytes. The [CommonLibF4 identifiers](https://github.com/libxse/commonlibf4/blob/main/include/RE/IDs.h) were used to locate the relevant functions. This build uses verified offsets for one executable and has no runtime Address Library dependency.
 
-[The Scaleform callback](../src/scaleform.h) uses the menu’s existing controls. It reads the coordinates, word wrapping, width and background properties for all four rows before writing anything. If a property is missing, the callback leaves the menu untouched. If a write fails, it tries to restore previous values in reverse order. The original menu handles registration, button events, fades and speech challenges. The plugin loads no additional movies and holds no references to controls after the callback returns.
+## Native HUD
 
-The layout starts with 52-unit spacing as a fallback. A Scaleform enterFrame listener measures each wrapped label and icon within the current movie. It stacks rows upward from a fixed bottom edge, aligns the button hit areas using each label’s local origin, centers icons using their measured widths and holder offsets, and skips writes when geometry is unchanged. The listener keeps a separate layout cache per menu. It ignores callbacks from replaced movies and skips resizing while choices fade or a button is held. After four visible updates it stops measuring text until new prompts arrive, the controls reappear or the input device changes. The plugin uses the existing holders’ Graphics objects to draw adjacent background segments. A slight overlap prevents seams. Each segment inherits the button fade, so the background disappears with the menu.
+[The Scaleform callback](../src/scaleform.h) recognises DialogueMenu by its four button hints. On the first fade it loads the installed `Workshop_CaravanMenu.swf` off stage. The child application domain inherits DialogueMenu’s platform events. The workshop screen never opens. It moves only `CaravanList_mc` into a `Shared.AS3.BSUIComponent` from DialogueMenu. The component draws vertical brackets with a two-unit stroke and four-unit corners. The list sits 12 movie units inside each side and 7 units inside the top and bottom, including the outer edge of the stroke. The bottom edge sits at y = 180 in FadeHolder coordinates. While the list is visible, the collapsed wheel artwork sits inside the list so its origin cannot extend the shaded area. The scene stays in focus.
 
-By default the release checks the input platform and first row alpha on each settled frame. A prompt revision, a change of platform or a fade on that row triggers a full check. All four rows must be ready before reflow. The Windows host counts 6,000 property reads and zero geometry measurements across 3,000 settled frames. With Original or dialogue subtitles enabled, the plugin samples a second row because the first row might be the chosen reply and stay fully visible. This adds one property read per settled frame. Custom text colors add four hover checks and up to four pressed-state checks. Neither option measures geometry on idle frames.
+The [original workshop screen](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_140c00000_0_f4.cpp#L217-L234) sets up its HUD filters in C++. Moving the Flash clips leaves those filters behind. Fallout [registers the four dialogue buttons](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_141260000_b_o2.cpp#L232-L246) and [skips invisible or transparent controls](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_1420f0000_1_f2.cpp#L110-L129). The adapter asks for [native shading](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_1420f0000_1_f4.cpp#L901-L907) on `Question` during movie initialisation. While choices are up it attaches the list to that button, collapses the old artwork and keeps the outer button at full alpha. Between pages it detaches the list and restores the artwork so the hidden rows cannot affect the selected reply’s bounds.
 
-The optional [MCM settings](https://github.com/Neanka/MCM_0.1_AS3/wiki/Setting-Types,-Storage-and-Persistence) come from the same table as the native defaults in `src/settings.h`. When the dialogue movie attaches, the plugin checks for `mcm.dll`. Only when loaded does it read the Main section of `Data/MCM/Settings/F3dialog.ini`. Invalid or missing values keep their defaults. Installing the archive leaves user preferences alone.
+These references describe [1.10.163](https://github.com/momusdigital/f4_decomp#fallout-4-decompilation). The supported 1.11.240 runtime also reads `bUseShadedBackground` during shader target creation. All four rows share the question button’s colour region. The game can dim that button independently of the player’s HUD settings.
 
-The single MCM page uses standard controls. The Capitalisation stepper stores `iCapitalisation` as 0 for ALL CAPS and 1 for Original. The two text colors default to white so the game handles the tint and hover effect. Changing only the panel or icon column leaves text styling alone.
+[MCM reads a native clip’s colour transform](https://github.com/Neanka/MCM_0.1_AS3/blob/be8ff94d6cbac4af1a3aa42377ad1cfc51bf9571/mcm/MCM_Main.as#L98-L101) and [applies its tint to its controls](https://github.com/Neanka/MCM_0.1_AS3/blob/be8ff94d6cbac4af1a3aa42377ad1cfc51bf9571/mcm/MCM_Main.as#L143-L154). This plugin uses the same technique within DialogueMenu. It takes only the RGB multipliers from `SpeechChallengeAnim_mc`, which the game registers at full brightness. It keeps the destination’s alpha and offsets. MCM is never loaded by the plugin.
 
-**Reset to defaults** calls the [global Papyrus function](../src/F3dialogReset.psc) through MCM. It writes the eleven defaults with MCM’s typed setters and calls `MCM.RefreshMenu()`. The script runs only when the player presses Reset.
+When a page opens, the plugin compares the four original button tints to the full HUD colour. A [dimmed button](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_141260000_b_o2.cpp#L454-L475) uses 40% of the normal RGB values. The list shows used replies at 65% brightness. Hovering over a used reply still gives it a full-brightness highlight.
 
-Original capitalisation stores four bounded copies of resolved responses. Hovering or leaving a button makes the game rebuild the uppercase label during the stage’s render event, after the frame callback. In Original mode a low-priority render listener checks the labels after the buttons redraw. If the movie never sends render events, the frame callback checks each changed button again on the tick after a hover transition. Both paths restore a line only if a case-insensitive comparison matches the displayed text. Changed aliases, unsupported strings and lines beyond the comparison buffer (511 UTF-16 code units) keep the stock display. No game string pointers are retained.
+When Fallout gives a reply a distinct colour for a speech check, the list copies it from that button. When highlighted, the text turns black and the bar keeps the check colour through the confirmation fade. On these pages the plugin sets the active parent control to white and tints each row separately so a green HUD can display a red check. The brackets and ordinary replies still follow the HUD colour. The plugin clears the row and bracket tints before it reuses the list.
 
-On Steam 1.11.240 the plugin checks the dialogue subtitle getter at RVA `0x107e470` before reading the live `bDialogueSubtitles:Interface` byte at `0x2f3b240`. If the getter differs, the plugin leaves the chosen reply visible. The selected row enters `slowHideButton` while the others fade out. With dialogue subtitles on, the plugin hides the group during this animation and releases it for the next page. With subtitles off, Original keeps restoring the chosen row after redraws. A button press alone leaves the list visible.
+The plugin checks the colour on each page, again on the next frame, then every 15 frames while the list is visible. If the source is unavailable the menu still works with its existing tint. On hide, it restores the previous colour only if the button still has the RGB it applied. This lets the game take over for a new prompt or speech check.
 
-During opening the listener briefly hides the common parent with its visibility flag. The game retains control of opacity. The listener allows up to five opening frames for unchanged prompts and releases the mask after 20 nonempty frames even if a row never finishes fading.
+Fallout draws the [shaded background](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_1420f0000_2_o2.cpp#L243-L257) separately from the text. Changing the button’s alpha can darken the panel before the game blends it with the world. [HUDMenu selects the HUD screen model](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_141270000_8_f4.cpp#L478-L492) before loading its movie. Its [renderer applies HUD opacity](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_140ae0000_8_o2.cpp#L380-L411) when drawing the layer.
+
+On 1.11.240, DialogueMenu inherits the flat screen model. The plugin intercepts only its call to the base constructor. It runs that constructor first, then uses Fallout’s fixed-string assignment to select the HUD screen model. This affects the entire dialogue movie, including speech challenge animations. The game handles slider changes. The only opacity animation the list copies is the chosen button’s own fade.
+
+If the call or either model lookup differs on disk, the HUD model is missing or another mod has already selected a custom renderer, the plugin leaves the renderer alone. The list can still work, but the HUD slider may have no effect on that layer.
+
+The list uses the loading tips’ `$MAIN_Font_Bold` at size 19. DialogueMenu uppercases both the button data and the label. [Captions](../src/captions.h) keeps a copy of the four original previews and checks each against the visible label with a case-insensitive Unicode comparison. If the game expands a quest alias or the label differs, the final game text wins and may still be uppercase. No case is guessed.
+
+The DLL stores the common parts of Scaleform paths once. At registration the plugin builds the full paths for the menu and its four buttons, then reuses them on each frame. Each entry contains only the formatted caption. Switching input devices leaves the list intact.
+
+Fallout’s list positions the replies, handles rollover and determines which row was clicked. The plugin measures the four replies at the original 800-unit width. For a single-line page, the longest caption’s `textWidth` alone determines the new width, with room for margins and a minimum of 320 units. The plugin keeps the full width if any line wraps or measurement fails. The highlight, click targets and brackets resize together. The height comes from `shownItemsHeight`. An item press is consumed before the workshop confirmation handler. The plugin calls the original dialogue `ProcessUserEvent` for the matching press and release. Keyboard and controller events continue to go straight to DialogueMenu.
+
+The adapter waits one frame for new captions when the page changes. If loading times out, a required control is absent or all four replies don’t fit, the wheel is restored for that movie. A native runtime crash cannot be recovered this way.
+
+When the game starts a button’s `slowHideButton` timeline, the plugin collapses the other rows and disables clicks. The game reads the shading flag at registration, so the plugin hides the shaded `Question` control and moves the same native list to the unshaded `Neutral` control. Brackets stay off during the confirmation. The text and selection bar fade together with or without dialogue subtitles.
+
+Only the nested `Holder.Button_mc` artwork is collapsed. Changing the transform on `Holder` itself can interrupt the alpha animation that drives the fade. The plugin restores each button’s artwork and tint when the list leaves it.
+
+On the stock 1280 × 720 HUD the crosshair sits at y = 360 and the speaker field starts at y = 534. The confirmation ends at y = 514, leaving 20 movie units above the speaker field. Wrapped replies extend upwards and keep their normal size up to a height of 134 units. Taller replies scale down uniformly to stay below the crosshair. Mods that move the crosshair or subtitles can change the available space.
+
+The release contains only the DLL. Fallout supplies the artwork and list code. Clang and LLD use ThinLTO to optimise for size. The DLL exports its version as read-only data because [F4SE copies it before validation](https://github.com/ianpatt/f4se/blob/master/f4se/PluginManager.cpp#L491-L497).
+
+The release omits logging, Windows unwind tables and the diagnostic handler for access violations. Missing lines and malformed records still have normal fallback checks. An invalid memory address during lookup can crash the game, and a crash report may have an incomplete stack trace. Use the diagnostic build to investigate.
 
 ## Linux build
 
-Use Python 3.10+, GNU Make 4.3+, Clang with a Windows x64 target, GNU ld with `i386pep` support, and the MinGW-w64 KERNEL32 and MSVCRT import libraries. Use a C++20 compiler for the resolver and Scaleform tests. The native plugin itself uses C++17. The build does not require game files.
+Use Python 3.10+, GNU Make 4.3+, Clang with a Windows x64 target, a matching LLD and the MinGW-w64 KERNEL32 and MSVCRT import libraries. The release was tested with Clang and LLD 23. Set `LLD` to the path to `ld.lld` or set `LLVM_ROOT` to a local LLVM installation with `bin/ld.lld` and `lib64`.
 
-The reset button uses [Caprica 0.3.0](https://github.com/Orvid/Caprica/releases/tag/v0.3.0) under Wine (`wine64`). Extract `Caprica.exe` to `build/caprica/` and copy `Scripts/Source/User/MCM.psc` from [Mod Configuration Menu](https://www.nexusmods.com/fallout4/mods/21497) to `build/caprica/imports/MCM.psc`. The build uses this file for declarations only. It strips the build timestamp and local paths from the compiled script. `make test` checks the compiled calls against the shipped defaults.
+The diagnostic DLL and Windows test hosts use GNU ld with `i386pep` support. Use a C++20 compiler for the resolver and Scaleform tests. The native plugin itself uses C++17. The build does not require game files. If the Zopfli command is installed, the packager uses it to make a smaller standard Deflate ZIP. Otherwise it uses Python’s level 9 compression. Both produce the same DLL.
 
-```sh
-make release
-make test
-```
-
-The package is `dist/F3dialog-0.3.0.zip`. Set `MINGW_LIB` to the directory containing `libkernel32.a` and `libmsvcrt.a` if needed. Only the menu integration test needs [Haxe 4.3.7](https://github.com/HaxeFoundation/haxe/releases/tag/4.3.7). Set `HAXE` to its compiler path or unpack the Linux release under `build/haxe_*/`.
-
-The default target builds the stripped release DLL with Clang `-Oz`, Windows unwind metadata and runtime compatibility checks. The archive contains the DLL, the MCM menu and defaults under `MCM/Config/F3dialog/`, and the reset function in `Scripts/F3dialogReset.pex`. The release excludes logging, marker-file checks and audit mode at compile time. `make diagnostics` builds a separate DLL under `build/diagnostics/` and packages it in its own ZIP.
+Run `make release` for `dist/F3dialog-0.4.0.zip`. Set `MINGW_LIB` to the directory containing `libkernel32.a` and `libmsvcrt.a` if needed. Run `make test` for the resolver, menu lifecycle, input, fallback and package checks.
 
 ### Integration tests
 
+`make test-host` and `make test-diagnostics` use Wine in an isolated prefix. Both hosts check the default, missing and custom renderer cases. They also test loading with the release DLL’s preferred address occupied, the plugin ABI, response resolution, missing responses and random reply retention. Only the diagnostic host deliberately passes an unreadable response to exercise the exception handler.
+
+Only the menu test needs [Haxe 4.3.7](https://github.com/HaxeFoundation/haxe/releases/tag/4.3.7), Chromium and Node. Set `HAXE` to the compiler path or unpack the Linux release under `build/haxe_*/`. Set `CHROMIUM` if the executable differs from `/usr/bin/chromium-browser`.
+
 ```sh
-make test-host
+make test-host test-diagnostics
 npm install --prefix build --ignore-scripts --no-save @ruffle-rs/ruffle@0.8.0 playwright-core@1.66.1
 make test-menu DATA="/path/to/Fallout 4/Data"
 ```
 
-- `test-host` loads the release DLL under Wine in a synthetic Windows host using an isolated `build/wine` prefix. It exercises version rejection, the registered menu callback, conflicting hooks, the player slot, localized multi-part text, an unreadable response, a randomized preview and random variant retention over 3,000 frames, a branch change, a hidden opening frame and selection fallback. An empty test module simulates MCM detection after the standalone tests, checking case, hover colors and idle reads against an isolated settings file. It simulates the stock redraw after the frame callback, a missing render listener and callbacks from a replaced movie. Verify the actual MCM controls and HUD tint in game.
-- `test-menu` reads the installed dialogue menu and English fonts from `Fallout4 - Interface.ba2` into memory. It uses the property writes from the native Scaleform test to configure that menu in Ruffle under headless Chromium. Set `CHROMIUM` if the executable differs from `/usr/bin/chromium-browser`. It checks registration, slot mapping, wrapping, switching controller modes, mouse input, hiding and reopening. The sample replies come from the test fixture. It moves the pointer onto a reply, off it and back again, checking that the original text survives each redraw at the plugin’s render priority. It also checks custom padding, spacing, icon visibility and the background color. The screenshot goes to `build/menu.png`.
-- The plugin’s load checks and original call destinations were compared with the installed Steam 1.11.240 executable. The simulated host cannot establish how Scaleform renders in Fallout 4 or which recording plays.
+The test player reads both installed movies and the English font library from `Fallout4 - Interface.ba2`. It replays the native mounting calls generated by the C++ fixture, then checks the registered button’s alpha, bounds, wrapping, mouse selection, a shorter second page and a controller change. It checks that every row contains the original caption alone and that the panel stays centred. The first page includes yellow and red speech checks. The second page checks that the colours have cleared. The test uses simulated tints and checks for full Flash alpha on the list, brackets and background target. The player has no Fallout HUD shader. The screenshot is saved to `build/native-hud.png`. In Fallout 4 compare the panel and selected reply with the crosshair and subtitles at low, medium and full HUD opacity. Repeat in power armour.
 
 ## English data scan
 
@@ -70,28 +87,20 @@ Resolved random variants are a subset of resolved text. The diagnostic build log
 
 The count includes only topics referenced by player dialogue actions (type 3). NPC response actions (type 5) reuse the same field names. The other two workshop masters yielded no candidates. Each master is scanned separately, so cross-file overrides, dialogue subtypes and quest conditions can affect live coverage. A matching filename requires a player voice file for each response segment in at least one voice. This measure cannot establish spoken accuracy or the percentage of choices a player sees.
 
-## MCM crash diagnostics
+## Diagnostics
 
-`make diagnostics` creates `dist/F3dialog-0.3.0-diag.zip`. Install as a temporary replacement for the release. Restore the standard package after testing. The release excludes the exception observer and logging settings.
+`make diagnostics` creates `dist/F3dialog-0.4.0-diag.zip` with the diagnostic DLL and an empty `F4SE/Plugins/F3dialog.debug` marker. The release has no logging. The diagnostic build appends to two files in the game’s working directory.
 
-Open Fallout 3 Dialogue in MCM, change a setting, check it in conversation and try **Reset to defaults**. After a crash, inspect the logs before the next launch.
-
-- `F3dialog-MCM.log` in the game folder records selected first-chance exceptions, including the faulting module offset and access type, when `F3dialog.mcmdebug` is present. The observer always passes exceptions on. Handled events can appear during normal play. This is not a crash dump.
-- The diagnostic package enables `F3dialog.debug` for the separate dialogue log. It does not enable dialogue text tracing.
-- `make test-diagnostics` checks the observer with a handled fixture fault under Wine.
-
-## Startup diagnostics
-
-**Use the diagnostic DLL for all logging and comparison steps below.** Build it with `make diagnostics` and install `build/diagnostics/F3dialog.dll` as a temporary override of `F4SE/Plugins/F3dialog.dll` in an MO2 test profile. Disable the override after testing. The release DLL ignores marker files.
-
-For a crash during dialogue, create an empty `F4SE/Plugins/F3dialog.debug` inside the installed mod and relaunch through F4SE. The plugin appends events, slots and FormIDs to `F3dialog.log` in the game's working directory. Debug mode omits dialogue text. `preview-held` and `variant-held` mark a reused preview and a preserved choice at confirmation. `selected` records the returned FormID. Remove the marker after testing.
-
-- `active-0.3.0` marks the current build loading. Start here when reviewing a log that includes previous test runs.
-- `layout-start` means the plugin recognized the first dialogue control. `layout-ready` means Scaleform accepted all requested property changes. `panel-ready` means Scaleform also accepted the background drawing calls. If drawing is unavailable the existing text backgrounds remain.
-- `panel-watching` means the menu accepted the sizing listener. `rows-sized` confirms the first successful layout using measured text and icons. If sizing is unavailable, the fixed fallback uses the PC arrow widths for alignment. The debug log records the Scaleform callback type as `listener-type` and reports a failed registration as `listener-failed`.
-- `rows-visible` marks a layout update. `rows-settled` marks the end of the sizing window. `rows-hidden` marks a fade or unavailable row. Their last column counts prompt updates, not elapsed time. `rows-skipped` indicates that the last measurement failed.
-- `original-menu` means the list setup was skipped or failed. The stock wheel should remain available.
-- `prompt-start` and `prompt-ready` bracket each prompt update. `unreadable-response` means an access violation during lookup triggered the stock prompt fallback.
+- In `F3dialog.log`, start at the latest `active-0.4.0`. Look for `hud-watching`, `hud-request`, `hud-loaded`, `hud-bound` and `hud-page`. A `wheel-fallback` entry means setup or population failed. The value counts loading frames.
+- `hud-confirm` records the highlighted row from 0 at the top to 3 at the bottom. `hud-confirm-failed` means the panel could not be fitted and was hidden.
+- `hud-dim-mask` identifies the rows dimmed on a page. From top to bottom the bits are 1, 2, 4 and 8. For example, 5 means the first and third replies.
+- `hud-check-colour` records the row and the game’s tint as `IIRRGGBB`, with 00 for the top row and 03 for the bottom. On these pages `hud-colour-applied` should read `00FFFFFF` for the shared parent. `hud-check-tint-failed` indicates a fallback to the common HUD tint.
+- `hud-colour-source`, `hud-colour-before` and `hud-colour-applied` report the reference, original and resulting Flash colours in `00RRGGBB` format. `hud-colour-mismatch` gives the unexpected value read back. Separate messages identify failures to read either clip, assign the new colour or verify the result.
+- `hud-renderer` confirms the dialogue movie uses the HUD screen model. `hud-renderer-unchanged` means a model was missing or a different renderer was already in use. `hud-renderer-unavailable` means the constructor hook could not be installed.
+- `hud-alpha` is the list’s Flash alpha before compositing. It should stay at `00000064` (100%) while the menu is open, even with the HUD slider turned down.
+- `hud-shade-request` confirms the Flash property was set and read back. `hud-shade-unavailable` means that check failed. `hud-plain-request` and `hud-plain-unavailable` report the corresponding check for the unshaded confirmation control. The game applies the shading separately. The first four hexadecimal digits of `hud-bounds` give the registered width and the last four give its height in movie units. For example, `032000AB` means 800 by 171.
+- `prompt-start` and `prompt-ready` record each slot update. `unreadable-response` marks a guarded lookup failure. `preview-held` and `variant-held` mark a reused random preview and a preserved choice. Normal debug logging excludes dialogue text.
+- `F3dialog-faults.log` records selected first-chance exceptions, including faults handled by the game or another plugin. An entry alone does not establish that the game crashed.
 
 ## In-game comparison
 
@@ -107,4 +116,4 @@ Compare the four slot IDs in the last two groups of `prompt-ready` events. The d
 
 For example, in the stock Codsworth recruitment scene (`COMCodsworthPickUpScene`, 000FD101), the question’s seven NPC response records in topic 000FBD69 all point back to the same scene at `Loop01`. The later type 5 action supplies NPC responses. Only one type 3 action supplies player choices. A repeated list after that question is expected.
 
-The Wine host test submits two sets of four distinct player records with identical short prompts to one listener. The menu fixture selects the question, hides the original list, replaces all four choices in the same movie, verifies each new caption and tests mouse selection. These fixtures test the plugin and menu separately. They cannot simulate every live quest condition.
+The Wine host test submits two sets of four distinct player records with identical short prompts to one listener. The menu fixture clicks a wrapped reply, hides the list, opens a shorter page in the same movie and checks all four controller actions. These fixtures test the plugin and menu separately. They cannot simulate every live quest condition.

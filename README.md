@@ -2,31 +2,25 @@
 
 [![Fallout 3 Dialogue](docs/nexus/fallout-3-dialogue-cover.png)](https://www.nexusmods.com/fallout4/mods/113245)
 
-**[Download on Nexus Mods](https://www.nexusmods.com/fallout4/mods/113245?tab=files)** · [GitHub release 0.3.0](https://github.com/Whackyorb/Fallout-3-Dialogue/releases/tag/v0.3.0)
+**[Download on Nexus Mods](https://www.nexusmods.com/fallout4/mods/113245?tab=files)** · [GitHub release 0.4.0](https://github.com/Whackyorb/Fallout-3-Dialogue/releases/tag/v0.4.0)
 
 I always liked being able to read through my replies in Fallout 3. In Fallout 4 I’d pick “Sarcastic” and just hope my character was about to say something funny.
 
 So I swapped the wheel for a simple list. You can read the full line before you pick it, and you still use the same buttons. If the game has a few different lines for one choice, the mod sticks with the one it showed you, even if you leave the menu open for a while.
 
-With dialogue subtitles on, the list disappears as soon as you pick a reply so the two don’t overlap. With them off, your reply stays on screen briefly.
+## What’s new in 0.4.0?
+
+If you’ve ever picked a settlement for a supply line, you’ve already seen the list I’m using. It fits the longest reply on the page and follows your HUD colour and opacity. Short replies get a smaller box and longer ones wrap.
+
+The button icons are gone and the text keeps its original capitalisation where possible. Replies you’ve used are a little dimmer until you highlight them. Speech checks keep their colours. Once you pick a reply, the box disappears and your line stays just above the subtitles for a moment.
 
 ## Getting started
 
-You’ll need the Steam version of Fallout 4 **1.11.240** and [F4SE 0.7.9](https://f4se.silverlock.org/). Install **F3dialog-0.3.0.zip** with your mod manager, enable it and launch through F4SE. If you’re updating from 0.2.0, replace the old version with this one.
+You’ll need the Steam version of Fallout 4 **1.11.240** and [F4SE 0.7.9](https://f4se.silverlock.org/). Install **F3dialog-0.4.0.zip** with your mod manager, enable it and launch through F4SE.
 
-The written line can differ a bit from the recording. If you see “Preview unavailable,” you can still pick the original reply.
+**Updating from 0.3.0?** Replace the old install so its MCM page and reset script don’t get left behind. In Mod Organizer 2, choose **Replace** when prompted. This version is a single DLL and uses the game’s HUD settings. If you prefer the individual layout and colour options, [0.3.0 is still available](https://github.com/Whackyorb/Fallout-3-Dialogue/releases/tag/v0.3.0).
 
-## Changing the look
-
-New in 0.3.0, you can tweak the list in [Mod Configuration Menu](https://www.nexusmods.com/fallout4/mods/21497). It’s optional. Without it you get the same layout and all caps as 0.2.0.
-
-Open **Fallout 3 Dialogue** in MCM. If you’d rather read “How’s it going?” than “HOW’S IT GOING?”, set **Capitalisation** to **Original**. You can also change the font size, hide the button icons and adjust the spacing between replies.
-
-The left and right padding set the width of the list. For example, 10% on each side leaves 80% of the screen for dialogue. Increase the bottom padding to move the list up.
-
-You can pick separate colours for replies, highlighted text, the background and the icon column. Enter an RGB value like `255, 215, 100` or a hex code like `#FFD764` and press Enter. Your HUD tint can affect how the colours look.
-
-Changes apply the next time you open a conversation. **Reset to defaults** restores everything on this page.
+The written line can differ a bit from the recording. If you see “Preview unavailable,” you can still pick the original reply. If another UI mod changes the controls the list needs, you may see the original dialogue wheel.
 
 ## How does it compare to other dialogue mods?
 

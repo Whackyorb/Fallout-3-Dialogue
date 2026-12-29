@@ -3,7 +3,7 @@
 .intel_syntax noprefix
 .section .fixture,"xw"
 .global pool, mockMenu, mockSelection
-pool: .space 56
+pool: .space 72
 .global mockRoll, mockRollA, rolled, saved
 rolled: .quad 0
 saved: .quad 0
@@ -109,11 +109,61 @@ prompt:
 .org 0x6bb0
     .byte 0x8b,0x42,0x08,0x25,0x8f,0,0,0,0x83,0xf8,6
 
-.section .subget,"xr"
-.org 0x470
-    movzx eax, byte ptr [rip+dialogueSubs]
+# The dialogue constructor calls the base constructor before movie load.
+.section .dialog,"xr"
+.global mockDialogueBase
+.org 0xef0
+mockDialogueBase:
+    push rdi
+    push r14
+    sub rsp, 40
+.org 0xef8,0x90
+    .byte 0x48,0x8b,0xf9
+    call mockBase
+    .byte 0x45,0x33,0xf6
+    add rsp, 40
+    pop r14
+    pop rdi
     ret
-.section .subpref,"rw"
-.org 0x240
-.global dialogueSubs
-dialogueSubs: .byte 0
+
+# HUDMenu assigns its model's name to the menu's renderer field.
+.org 0xc47c
+    lea rcx, [r14+0x48]
+    mov byte ptr [r14+0x64],5
+    mov rdx, [rip+hudScreen]
+    add rdx, 0x10
+    call assignName
+
+.section .menubase,"xr"
+.org 0x640
+mockBase:
+    inc dword ptr [rcx]
+    mov rax,rcx
+    ret
+.org 0x6cf
+    lea rcx,[rdi+0x48]
+    mov rdx,[rip+flatScreen]
+    add rdx,0x10
+    call assignName
+
+.section .fixed,"xr"
+.org 0x380
+assignName:
+    .byte 0x40,0x53
+    sub rsp,0x20
+    mov r8,[rdx]
+    .byte 0x48,0x8b,0xd9
+    mov [rbx],r8
+    inc dword ptr [rip+nameAssignments]
+    mov rax,rbx
+    add rsp,0x20
+    pop rbx
+    ret
+
+.section .models,"rw"
+.global flatScreen,hudScreen,nameAssignments
+.org 0xe40
+flatScreen: .quad 0
+.org 0xeb8
+hudScreen: .quad 0
+nameAssignments: .long 0

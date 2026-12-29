@@ -22,20 +22,25 @@ function stockMovies() {
         const entries = read(24, count * 36);
         let pos = Number(header.readBigUInt64LE(16));
         const movies = new Map();
+        const names = new Map([
+            ["interface/dialoguemenu.swf", "stock.swf"],
+            ["interface/fonts_en.swf", "fonts_en.swf"],
+            ["interface/workshop_caravanmenu.swf", "Workshop_CaravanMenu.swf"]
+        ]);
         for (let i = 0; i < count; i++) {
             const length = read(pos, 2).readUInt16LE();
             const name = read(pos + 2, length).toString().toLowerCase().replaceAll("\\", "/");
             pos += length + 2;
-            if (!["interface/dialoguemenu.swf", "interface/fonts_en.swf"].includes(name)) continue;
+            if (!names.has(name)) continue;
             const start = Number(entries.readBigUInt64LE(i * 36 + 16));
             const packed = entries.readUInt32LE(i * 36 + 24);
             const size = entries.readUInt32LE(i * 36 + 28);
             const data = read(start, packed || size);
             const movie = packed ? require("node:zlib").inflateSync(data) : data;
             assert.equal(movie.length, size);
-            movies.set(name.endsWith("dialoguemenu.swf") ? "stock.swf" : "fonts_en.swf", movie);
+            movies.set(names.get(name), movie);
         }
-        assert.equal(movies.size, 2);
+        assert.equal(movies.size, names.size);
         return movies;
     } finally {
         fs.closeSync(fd);
@@ -52,17 +57,20 @@ async function test() {
     try {
         const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
         const errors = [], events = [];
-        let y;
+        let target, used, highlighted=false, confirmed=false;
         page.on("pageerror", error => errors.push(String(error)));
         page.on("console", msg => {
             const text = msg.text();
             if (process.env.DEBUG_MOVIE && /error|exception/i.test(text)) console.log(text.slice(0,800));
             if (process.env.DEBUG_MOVIE && text.includes("log_adapter")) console.log(text.split("color: ")[0].slice(0,280));
             if (text.includes("%cERROR") || text.includes("Failed:")) errors.push(text);
-            const target = text.match(/target (\d+)/);
-            if (target) y = Number(target[1]);
-            const match = text.match(/choice [0-3]|fixture passed|click passed|case change \d+/);
-            if (match) events.push(match[0]);
+            const point = text.match(/target (\d+) (\d+)/);
+            if (point) target = point.slice(1).map(Number);
+            const usedPoint = text.match(/used (\d+) (\d+)/);
+            if (usedPoint) used = usedPoint.slice(1).map(Number);
+            if (text.includes("used highlighted")) highlighted=true;
+            if (text.includes("confirmation (x=")) confirmed=true;
+            if (text.includes("HUD passed")) events.push("passed");
         });
         await page.route("**/*", route => {
             const file = path.basename(new URL(route.request().url()).pathname);
@@ -89,48 +97,28 @@ async function test() {
             player.style.height = "720px";
             await player.ruffle().load({ url: "/test.swf" });
         });
-        for (let i = 0; i < 160 && !errors.length && !events.includes("fixture passed"); ++i)
-            await page.waitForTimeout(100);
-        const screenshot = () => page.screenshot({path: path.join(build, "menu.png"), clip: {x:165,y:365,width:950,height:270}});
-        await screenshot();
+        for (let i=0; i<100 && !errors.length && !target; ++i) await page.waitForTimeout(80);
         assert.deepEqual(errors, []);
-        assert.deepEqual(events, ["choice 0", "choice 1", "choice 2", "choice 3", "fixture passed"]);
-        assert.ok(y > 0 && y < 720);
-        await page.mouse.click(1224, 22); // dismiss software-renderer overlay if present
-        for (const [i, x] of [480, 1200, 480].entries()) {
-            await page.mouse.move(x, y);
-            for (let n = 0; n < 60 && !errors.length && events.length <= 5+i; ++n)
-                await page.waitForTimeout(50);
-            assert.deepEqual(errors, []);
-            assert.equal(events[5+i], "case change " + (i+1));
-        }
-        await page.waitForTimeout(150);
-        const panel = await screenshot();
-        // Sample both edges, key column and clear right margin on every row.
-        // Exclude the antialiased perimeter and use an interior reference.
-        const continuous = await page.evaluate(async bytes => {
-            const bitmap = await createImageBitmap(new Blob([bytes], {type: "image/png"}));
-            const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
-            ctx.drawImage(bitmap, 0, 0);
-            const pixel = (x, y) => ctx.getImageData(x, y, 1, 1).data.slice(0, 3).join(",");
-            const outside = pixel(1, 1);
-            for (const x of [17, 23, 60, 892, 896]) {
-                const color = pixel(x, 100);
-                if (color === outside) return false;
-                for (let y = 91; y <= 246; ++y) {
-                    if (pixel(x, y) !== color || pixel(14, y) !== outside ||
-                        pixel(900, y) !== outside) return false;
-                }
-            }
-            return true;
-        }, new Uint8Array(panel));
-        assert.ok(continuous, "uniform panel edges and no holes between rows");
-        await page.mouse.click(480, y);
-        for (let i = 0; i < 50 && !errors.length && !events.includes("click passed"); ++i)
-            await page.waitForTimeout(100);
-        assert.deepEqual(events.slice(8), ["choice 2", "click passed"]);
+        assert.ok(target, "native list mounted");
+        assert.ok(used, "used reply mounted");
+        await page.mouse.click(1224,22);
+        await page.mouse.move(...used);
+        for (let i=0; i<100 && !errors.length && !highlighted; ++i) await page.waitForTimeout(40);
         assert.deepEqual(errors, []);
-        console.log("Menu callbacks, layout, keyboard/controller, hover case and mouse routing passed.");
+        assert.ok(highlighted, "used reply highlighted");
+        await page.screenshot({path:path.join(build,"native-used.png"),clip:{x:212,y:360,width:856,height:350}});
+        await page.mouse.move(...target);
+        await page.waitForTimeout(170);
+        await page.screenshot({path:path.join(build,"native-hud.png"),clip:{x:212,y:360,width:856,height:350}});
+        await page.mouse.click(...target);
+        for (let i=0; i<100 && !errors.length && !confirmed; ++i) await page.waitForTimeout(40);
+        assert.deepEqual(errors, []);
+        assert.ok(confirmed, "confirmation shown");
+        await page.screenshot({path:path.join(build,"native-confirm.png"),clip:{x:212,y:360,width:856,height:180}});
+        for (let i=0; i<100 && !errors.length && !events.length; ++i) await page.waitForTimeout(80);
+        assert.deepEqual(errors, []);
+        assert.deepEqual(events, ["passed"]);
+        console.log("Text-only HUD, wrapping, highlights, skill colours, confirmation and controller routing passed.");
     } finally {
         await browser.close();
     }

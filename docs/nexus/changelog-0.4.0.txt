@@ -1,0 +1,5 @@
+The dialogue list now uses Fallout’s own HUD. It follows your HUD colour and opacity, fits the longest reply and keeps the original capitalisation where possible.
+
+Removed the button icons. Used replies brighten when highlighted, speech checks keep their colours and your chosen line briefly appears above the subtitles.
+
+The mod is now a single DLL. If you’re updating from 0.3.0, replace the old install to remove its MCM page and reset script.

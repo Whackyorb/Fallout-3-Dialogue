@@ -1,25 +1,25 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include "settings.h"
+#include "dialogue.h"
 
 // F4SE ScaleformMovie.h and ScaleformValue.h, Steam 1.11.240.
-// Use the existing dialogue controls and their own drawing surfaces.
-// No movie loading, display object creation, or retained movie pointers.
+// Only access movie objects from their current Scaleform callback.
 namespace f3::ui {
 using U32 = uint32_t;
 struct Value;
 struct Root {
     void** methods;
-    bool get(Value* result, const char* path) {
+    // Share the dispatch stubs across the many property reads and writes.
+    __attribute__((noinline)) bool get(Value* result, const char* path) {
         using Get = bool (*)(Root*, Value*, const char*);
         return reinterpret_cast<Get>(methods[0x32])(this, result, path);
     }
-    bool draw(const char* path, Value* result, const Value* args, U32 count) {
+    __attribute__((noinline)) bool invoke(const char* path, Value* result, const Value* args, U32 count) {
         using Invoke = bool (*)(Root*, const char*, Value*, const Value*, U32);
         return methods[0x39] && reinterpret_cast<Invoke>(methods[0x39])(this, path, result, args, count);
     }
-    bool set(const char* path, const Value* value) {
+    __attribute__((noinline)) bool set(const char* path, const Value* value) {
         using Set = bool (*)(Root*, const char*, const Value*, U32);
         return reinterpret_cast<Set>(methods[0x31])(this, path, value, 0);
     }
@@ -45,540 +45,884 @@ struct Value {
         bool boolean;
     };
     void* extra = nullptr;
-    Value() = default;
+    __attribute__((noinline)) Value() {}
+    explicit Value(bool b) : type(2), boolean(b) {}
+    explicit Value(int32_t n) : type(3), integer(n) {}
+    explicit Value(double n) : type(5), number(n) {}
+    explicit Value(const char* s) : type(6), object(const_cast<char*>(s)) {}
     Value(const Value&) = delete;
     Value& operator=(const Value&) = delete;
     ~Value() {
         if ((type & 0x40) && api) release(api, this, object);
     }
+    __attribute__((noinline)) bool objectOf(U32 kind) const { return (type & 0x8f) == kind && object; }
     const char* asString() const {
         if ((type & ~0x40u) != 6 || !object) return nullptr;
         return type & 0x40 ? *static_cast<const char**>(object) : static_cast<const char*>(object);
-    }
-    bool compatible(bool flag) const {
-        return flag ? type == 2 : type >= 3 && type <= 5;
     }
 };
 static_assert(sizeof(Value) == 0x20 && offsetof(Value, object) == 0x10);
 static_assert(offsetof(View, root) == 0x18);
 
-struct Change {
-    const char* path;
-    double value;
-    bool flag = false;
-    bool percent = false;
+// These display objects and their ActionScript live in the installed game.
+// Only the dialogue movie owns references to them, never the DLL.
+// Expand menu paths once, before F4SE registers the movie callback.
+inline constexpr char holder[] = "root.Menu_mc.FadeHolder_mc.";
+inline constexpr char wheelPrefix[] = "";
+inline constexpr char rowPrefix[] = "f3Hud.row";
+inline constexpr char hudPrefix[] = "f3Hud.";
+inline constexpr char listPrefix[] = "f3Hud.choices.";
+inline constexpr size_t holderLength = sizeof(holder) - 1;
+
+#define BUTTON_PATHS(X) \
+    X(alpha, wheelPrefix, ".Holder.alpha") \
+    X(caption, wheelPrefix, ".Holder.Button_mc.textField_tf.text") \
+    X(visible, wheelPrefix, ".visible") \
+    X(currentFrame, wheelPrefix, ".currentFrame") \
+    X(shade, wheelPrefix, ".bUseShadedBackground") \
+    X(timeline, wheelPrefix, ".currentLabel") \
+    X(opacity, wheelPrefix, ".alpha") \
+    X(mouse, wheelPrefix, ".mouseEnabled") \
+    X(children, wheelPrefix, ".mouseChildren") \
+    X(colour, wheelPrefix, ".transform.colorTransform") \
+    X(x, wheelPrefix, ".x") X(y, wheelPrefix, ".y") \
+    X(artY, wheelPrefix, ".Holder.Button_mc.y") \
+    X(scaleX, wheelPrefix, ".Holder.Button_mc.scaleX") \
+    X(scaleY, wheelPrefix, ".Holder.Button_mc.scaleY") \
+    X(add, wheelPrefix, ".addChild") X(remove, wheelPrefix, ".removeChild") \
+    X(row, rowPrefix, "") \
+    X(rowColour, rowPrefix, ".transform.colorTransform") \
+    X(textColour, rowPrefix, ".textField.transform.colorTransform") \
+    X(borderWidth, rowPrefix, ".border.width") \
+    X(fieldWidth, rowPrefix, ".textField.width") \
+    X(textWidth, rowPrefix, ".textField.textWidth") \
+    X(lines, rowPrefix, ".textField.numLines") \
+    X(rowY, rowPrefix, ".y") \
+    X(rowScaleY, rowPrefix, ".scaleY") \
+    X(rowHeight, rowPrefix, ".height")
+
+#define MENU_PATHS(X) \
+    X(swatch, hudPrefix, "swatch") \
+    X(swatchRedMultiplier, hudPrefix, "swatch.redMultiplier") \
+    X(swatchGreenMultiplier, hudPrefix, "swatch.greenMultiplier") \
+    X(swatchBlueMultiplier, hudPrefix, "swatch.blueMultiplier") \
+    X(bracketColour, hudPrefix, "frameClip.transform.colorTransform") \
+    X(numChildren, hudPrefix, "numChildren") \
+    X(getChildAt, hudPrefix, "getChildAt") \
+    X(frameClip, hudPrefix, "frameClip") \
+    X(addChild, hudPrefix, "addChild") \
+    X(visible, hudPrefix, "visible") \
+    X(choices, hudPrefix, "choices") \
+    X(bracketStyle, hudPrefix, "BracketStyle") \
+    X(bracketLineWidth, hudPrefix, "bracketLineWidth") \
+    X(bracketCornerLength, hudPrefix, "bracketCornerLength") \
+    X(bracketPaddingX, hudPrefix, "bracketPaddingX") \
+    X(bracketPaddingY, hudPrefix, "bracketPaddingY") \
+    X(reply, hudPrefix, "reply") \
+    X(replyText, hudPrefix, "reply.text") \
+    X(scaleX, hudPrefix, "scaleX") \
+    X(scaleY, hudPrefix, "scaleY") \
+    X(bShowBrackets, hudPrefix, "bShowBrackets") \
+    X(updateBrackets, hudPrefix, "UpdateBrackets") \
+    X(x, hudPrefix, "x") \
+    X(y, hudPrefix, "y") \
+    X(colourSource, wheelPrefix, "SpeechChallengeAnim_mc.transform.colorTransform") \
+    X(loader, wheelPrefix, "f3Source") \
+    X(load, wheelPrefix, "f3Source.load") \
+    X(group, wheelPrefix, "f3Hud") \
+    X(f3Event, wheelPrefix, "f3Event") \
+    X(stopEvent, wheelPrefix, "f3Event.stopImmediatePropagation") \
+    X(listBorderWidth, listPrefix, "border.width") \
+    X(listX, listPrefix, "x") \
+    X(listY, listPrefix, "y") \
+    X(listBorderX, listPrefix, "border.x") \
+    X(listBorderY, listPrefix, "border.y") \
+    X(listScrollUpY, listPrefix, "ScrollUp.y") \
+    X(listTextOption, listPrefix, "textOption") \
+    X(clipByIndex, listPrefix, "GetClipByIndex") \
+    X(listAddEventListener, listPrefix, "addEventListener") \
+    X(listBorderHeight, listPrefix, "border.height") \
+    X(listScrollDownY, listPrefix, "ScrollDown.y") \
+    X(listSelectedIndex, listPrefix, "selectedIndex") \
+    X(listEntryList, listPrefix, "entryList") \
+    X(invalidate, listPrefix, "InvalidateData") \
+    X(listItemsShown, listPrefix, "itemsShown") \
+    X(listShownItemsHeight, listPrefix, "shownItemsHeight") \
+    X(caravan, wheelPrefix, "f3Source.content.CaravanList_mc") \
+    X(caravanReady, wheelPrefix, "f3Source.content.CaravanList_mc.initialized")
+
+struct Binding { char name[sizeof("Question")], action[sizeof("MultiActivateY")]; };
+inline constexpr Binding bindings[4] = {
+    {"Question", "MultiActivateY"}, {"Neutral", "MultiActivateX"},
+    {"Negative", "MultiActivateB"}, {"Positive", "MultiActivateA"}
 };
-
-// Coordinates are relative to the stock FadeHolder, which the game moves
-// with its safe area. The top two labels extend LEFT from their original
-// icon, so move the icon artwork to the beginning of the wrapped label.
-#define F3_BASE(slot) "root.Menu_mc.FadeHolder_mc." #slot
-#define F3_BUTTON(slot) F3_BASE(slot) ".Holder.Button_mc."
-#define F3_TEXT(slot) F3_BUTTON(slot) "textField_tf."
-#define F3_ROW(slot, x, y) \
-    {F3_BASE(slot) ".x", x}, {F3_BASE(slot) ".y", y}, \
-    {F3_BASE(slot) ".scaleX", 90, false, true}, {F3_BASE(slot) ".scaleY", 90, false, true}, \
-    {F3_TEXT(slot) "wordWrap", 1, true}, {F3_TEXT(slot) "width", 900}, \
-    {F3_TEXT(slot) "backgroundColor", 0x091b0f}, {F3_TEXT(slot) "background", 1, true}
-inline constexpr Change layout[] = {
-    F3_ROW(Positive, -423, 92),
-    F3_ROW(Negative, -423, 40),
-    F3_ROW(Neutral, 423, -12),
-    F3_ROW(Question, 423, -64),
-    // The arrow font is ~26 units wide in the PC menu. Compensate for
-    // opposite justification even before receiving the first frame.
-    {F3_BUTTON(Positive) "x", -6}, {F3_BUTTON(Negative) "x", -6},
-    {F3_BUTTON(Neutral) "x", 6}, {F3_BUTTON(Question) "x", 6},
-    {F3_BUTTON(Positive) "IconHolderInstance.IconAnimInstance.x", -2450, false, true},
-    {F3_BUTTON(Negative) "IconHolderInstance.IconAnimInstance.x", -2450, false, true},
-    {F3_BUTTON(Neutral) "IconHolderInstance.IconAnimInstance.x", -95050, false, true},
-    {F3_BUTTON(Question) "IconHolderInstance.IconAnimInstance.x", -95050, false, true},
+struct Button {
+#define FIELD(field, prefix, suffix) char field[holderLength + sizeof(prefix) + sizeof(Binding::name) + sizeof(suffix) - 2];
+    BUTTON_PATHS(FIELD)
+#undef FIELD
 };
-// Paint on the stock holders so the panel follows their visibility and fades.
-// Start with the 0.1.4 layout until the first measured frame.
-// Keep the existing text backgrounds as a fallback on Flash players that
-// don't expose Graphics. Never clear graphics owned by the game.
-struct Surface {
-    const char *begin, *rect, *end;
-    int left;
-    const char *clear, *rowY, *textHeight, *holderX, *holderY;
-    const char *iconX, *iconY, *iconWidth, *iconHeight, *textX, *buttonX, *alpha, *pressed;
-    const char *text, *color, *over, *iconVisible, *buttonY, *animation;
+struct MenuPaths {
+#define FIELD(field, prefix, suffix) char field[holderLength + sizeof(prefix) + sizeof(suffix) - 1];
+    MENU_PATHS(FIELD)
+#undef FIELD
 };
-#define F3_ICON(slot) F3_BUTTON(slot) "IconHolderInstance.IconAnimInstance."
-#define F3_SURFACE(slot, left) {F3_BASE(slot) ".Holder.graphics.beginFill", \
-    F3_BASE(slot) ".Holder.graphics.drawRect", F3_BASE(slot) ".Holder.graphics.endFill", left, \
-    F3_BASE(slot) ".Holder.graphics.clear", F3_BASE(slot) ".y", F3_TEXT(slot) "height", \
-    F3_BUTTON(slot) "IconHolderInstance.x", F3_BUTTON(slot) "IconHolderInstance.y", \
-    F3_ICON(slot) "x", F3_ICON(slot) "y", F3_ICON(slot) "width", F3_ICON(slot) "height", F3_TEXT(slot) "x", F3_BUTTON(slot) "x", \
-    F3_BASE(slot) ".Holder.alpha", F3_BUTTON(slot) "bButtonPressed", \
-    F3_TEXT(slot) "text", F3_TEXT(slot) "textColor", F3_BUTTON(slot) "bMouseOver", \
-    F3_ICON(slot) "visible", F3_BUTTON(slot) "y", F3_BASE(slot) ".currentLabel"}
-inline constexpr Surface surfaces[] = {
-    F3_SURFACE(Question, -980), F3_SURFACE(Neutral, -980),
-    F3_SURFACE(Negative, -40), F3_SURFACE(Positive, -40)
-};
-#undef F3_ICON
-#undef F3_SURFACE
-#undef F3_ROW
-#undef F3_TEXT
-#undef F3_BUTTON
-#undef F3_BASE
+inline Button buttons[4];
+inline MenuPaths paths;
+inline const Button& listHost = buttons[0];
+inline const Button& replyHost = buttons[1];
 
-inline bool fill(Root& root, const Surface& target, int color, int width, int height) {
-    Value args[4];
-    for (auto& arg : args) arg.type = 3;
-    args[0].integer = color;
-    Value begin, rect, end;
-    if (!root.draw(target.begin, &begin, args, 1)) return false;
-    args[0].integer = target.left;
-    args[1].integer = 0;
-    args[2].integer = width;
-    args[3].integer = height;
-    const bool drawn = root.draw(target.rect, &rect, args, 4);
-    return root.draw(target.end, &end, nullptr, 0) && drawn;
-}
-
-inline bool paintRow(Root& root, const Surface& target, int height, const Options& o = {}) {
-    return fill(root, target, o.sBackground, o.width(), height) &&
-           (!o.bIcons || fill(root, target, o.sColumn, 45, height)) &&
-           fill(root, target, 0x80bf8e, 3, height);
-}
-
-// Measure after the stock menu has formatted the localized text and chosen
-// platform glyphs. Use local units for drawing and stage units for row origins.
-struct Row {
-    int y, height;
-    double iconX, iconY, buttonX;
-};
-struct Geometry {
-    Row rows[4];
-    bool valid;
-};
-
-inline bool metric(Root& root, const char* path, double& out) {
-    Value v;
-    if (!root.get(&v, path) || !v.compatible(false)) return false;
-    out = v.type == 5 ? v.number : double(v.integer);
-    return out >= -4096 && out <= 4096;
-}
-
-inline bool position(Root& root, const char* path, double n) {
-    Value v;
-    v.type = 5;
-    v.number = n;
-    return root.set(path, &v);
-}
-
-inline bool reflow(Root& root, Geometry& previous, const Options& o = {}) {
-    Geometry next{};
-    const double scale = o.scale();
-    int bottom = o.bottom();
-    bool changed = !previous.valid;
-    for (int i = 3; i >= 0; --i) {
-        const auto& s = surfaces[i];
-        double textHeight, iconWidth, iconHeight, holderX, holderY, textX;
-        if (!metric(root, s.textX, textX) || !metric(root, s.textHeight, textHeight) || textHeight <= 0 ||
-            !metric(root, s.iconWidth, iconWidth) || iconWidth <= 0 ||
-            !metric(root, s.iconHeight, iconHeight) || iconHeight <= 0 ||
-            !metric(root, s.holderX, holderX) || !metric(root, s.holderY, holderY)) return false;
-        // Stock labels start 3.25 units below their origin at 90% scale.
-        const int pitch = int((textHeight + 6.5) * scale + 0.999);
-        const int minimum = int(37.5 * scale + 0.999);
-        const int space = (pitch < minimum ? minimum : pitch) + o.iSpacing;
-        bottom -= space;
-        Row& r = next.rows[i];
-        // Shift the entire button, including its hit area. The label and
-        // icon positions are relative to it, not to the row background.
-        const double buttonX = s.left + o.inset() - textX;
-        r = {bottom, (space * 1000 + 9*o.iFontSize - 1) / (9*o.iFontSize) + 1,
-             s.left + 22.5 - buttonX - holderX - iconWidth / 2,
-             (space - o.iSpacing) / (2 * scale) - holderY - iconHeight / 2, buttonX};
-        const Row& old = previous.rows[i];
-        if (r.buttonX != old.buttonX || r.y != old.y || r.height != old.height ||
-            r.iconX != old.iconX || r.iconY != old.iconY) changed = true;
+// Each field is a char array. The same path list defines the storage,
+// the widths to advance by and the sequence of null-terminated suffixes.
+#define WIDTH(field, prefix, suffix) + sizeof(Button::field)
+static_assert(sizeof(Button) == 0 BUTTON_PATHS(WIDTH));
+#undef WIDTH
+#define WIDTH(field, prefix, suffix) + sizeof(MenuPaths::field)
+static_assert(sizeof(MenuPaths) == 0 MENU_PATHS(WIDTH));
+#undef WIDTH
+struct PathPart { uint8_t group, width; };
+enum Group { wheelPrefixId, rowPrefixId, hudPrefixId, listPrefixId };
+inline void expandPaths(void* target, const char* name, const PathPart* parts, const char* suffix) {
+    static constexpr const char* prefixes[] = {wheelPrefix, rowPrefix, hudPrefix, listPrefix};
+    char* next = static_cast<char*>(target);
+    for (; parts->width; ++parts) {
+        char* dest = next;
+        next += parts->width;
+        for (size_t i = 0; i < holderLength; ++i) *dest++ = holder[i];
+        for (const char* p = prefixes[parts->group]; *p; ++p) *dest++ = *p;
+        for (const char* p = name; *p; ++p) *dest++ = *p;
+        do { *dest++ = *suffix; } while (*suffix++);
     }
-    if (!changed) return true;
-    for (int i = 0; i < 4; ++i) {
-        const auto& s = surfaces[i];
-        const Row& r = next.rows[i];
-        if (!position(root, s.buttonX, r.buttonX) || !position(root, s.rowY, r.y) || !position(root, s.iconX, r.iconX) ||
-            !position(root, s.iconY, r.iconY)) return false;
-        if (!previous.valid || previous.rows[i].height != r.height) {
-            // The stock holder is an empty wrapper. Its child button owns
-            // the text, icon and hit area, untouched by this graphics clear.
-            Value result;
-            if (!root.draw(s.clear, &result, nullptr, 0) || !paintRow(root, s, r.height, o)) return false;
-        }
-    }
-    next.valid = true;
-    previous = next;
+}
+inline void preparePaths() {
+#define PART(field, prefix, suffix) {prefix##Id, sizeof(Button::field)},
+    static constexpr PathPart buttonParts[] = { BUTTON_PATHS(PART) {} };
+#undef PART
+#define PART(field, prefix, suffix) {prefix##Id, sizeof(MenuPaths::field)},
+    static constexpr PathPart menuParts[] = { MENU_PATHS(PART) {} };
+#undef PART
+#define SUFFIX(field, prefix, suffix) suffix "\0"
+    for (int i = 0; i < 4; ++i)
+        expandPaths(&buttons[i], bindings[i].name, buttonParts, BUTTON_PATHS(SUFFIX));
+    expandPaths(&paths, "", menuParts, MENU_PATHS(SUFFIX));
+#undef SUFFIX
+}
+#undef BUTTON_PATHS
+#undef MENU_PATHS
+
+inline bool number(Root& r, const char* path, double value) {
+    const Value v(value);
+    return r.set(path, &v);
+}
+inline bool flag(Root& r, const char* path, bool value) {
+    const Value v(value);
+    return r.set(path, &v);
+}
+inline bool text(Root& r, const char* path, const char* value) {
+    const Value v(value);
+    return r.set(path, &v);
+}
+inline bool readNumber(Root& r, const char* path, double& out) {
+    Value v;
+    if (!r.get(&v, path)) return false;
+    if (v.type == 5) out = v.number;
+    else if (v.type == 3 || v.type == 4) out = v.integer;
+    else return false;
     return true;
 }
+inline double read(Root& r, const char* path) {
+    double out;
+    return readNumber(r, path, out) ? out : -1;
+}
+inline bool call(Root& r, const char* path, const Value* args = nullptr, U32 n = 0) {
+    Value result;
+    return r.invoke(path, &result, args, n);
+}
+inline bool create(Root& r, Value& v, const char* name, U32 type, const Value* args = nullptr, U32 n = 0) {
+    using Create = void (*)(Root*, Value*, const char*, const Value*, U32);
+    reinterpret_cast<Create>(r.methods[0x2e])(&r, &v, name, args, n);
+    return v.objectOf(type);
+}
+inline bool string(Root& r, Value& v, const char* s) {
+    using String = void (*)(Root*, Value*, const char*);
+    reinterpret_cast<String>(r.methods[0x2c])(&r, &v, s);
+    return v.objectOf(6);
+}
 
-// F4SE ScaleformCallbacks.h: MSVC GFxFunctionHandler has two virtual slots
-// and a 32-bit reference count at +8. Keep one process-lifetime reference
-// as F4SE's handler cache does. Never cache the movie or any GFxValue.
-struct Args { Value* result; View* movie; };
-struct Handler;
+// GFxFunctionHandler::Args from the F4SE SDK.
+struct Args { Value* result; View* movie; Value* self; void* reserved; Value* values; U32 count; };
 struct Listener;
 struct Dispatch {
     void (*destroy)(Listener*, U32);
     void (*invoke)(Listener*, Args*);
 };
+struct Handler;
 struct Listener {
     const Dispatch* methods;
     int32_t references;
     Handler* owner;
 };
 using Diagnostic = void (*)(const char*, U32);
-struct Handler {
-    Listener tick, render;
-    Geometry geometry;
-    void (*ready)();
-    Diagnostic report;
-    U32 busy, revision, remaining;
-    double platform;
-    bool visible;
-    bool masked;
-    bool renderSeen;
-    U32 opening;
-    Options options{false};
-    U32 highlights, retryCase, chosen;
+struct RGB {
+    double red, green, blue;
+    bool valid() const {
+        return red >= 0 && red <= 1 && green >= 0 && green <= 1 && blue >= 0 && blue <= 1;
+    }
+    __attribute__((noinline)) bool operator==(const RGB& other) const {
+        return red == other.red && green == other.green && blue == other.blue;
+    }
+    U32 packed() const {
+        return (U32(red*255+0.5)<<16) | (U32(green*255+0.5)<<8) | U32(blue*255+0.5);
+    }
 };
-static_assert(offsetof(Listener, references) == 8 && offsetof(Args, movie) == 8);
+struct Handler {
+    Listener tick, press;
+    RGB original, applied, palette;
+    U32 colourCountdown, dimMask, checkMask;
+    U32 busy, stamp, frames;
+    const Button* held;
+#ifdef F3_DIAGNOSTICS
+    Diagnostic log;
+#else
+    static constexpr Diagnostic log = nullptr;
+#endif
+    enum State { pending, loading, bound, failed } state;
+    double artY, heldAlpha;
+    int width;
+    bool active, shown, settling, recoloured, keptVisible;
+};
+static_assert(offsetof(Listener, references) == 8 && offsetof(Args, values) == 0x20);
 inline Handler* current;
 inline U32 revision;
-inline void promptsChanged() {
-    __atomic_add_fetch(&revision, 1u, __ATOMIC_RELEASE);
+inline void promptsChanged() { __atomic_add_fetch(&revision, 1u, __ATOMIC_RELEASE); }
+
+// Like MCM, take the tint from a control the game colours at full brightness.
+// Flash returns a copy of ColorTransform. Edit the destination snapshot only,
+// preserving its alpha and offsets, then assign it back to the outer button.
+inline bool snapshot(Root& r, const char* path, Value& transform, RGB& rgb) {
+    if (!r.get(&transform, path) || !transform.objectOf(8) ||
+        !r.set(paths.swatch, &transform)) return false;
+    rgb = {read(r, paths.swatchRedMultiplier), read(r, paths.swatchGreenMultiplier),
+           read(r, paths.swatchBlueMultiplier)};
+    return rgb.valid();
+}
+// The last snapshot binds the editable copy to swatch inside the movie.
+inline bool applyRGB(Root& r, const Value& destination, const RGB& rgb, const char* path) {
+    return number(r, paths.swatchRedMultiplier, rgb.red) &&
+           number(r, paths.swatchGreenMultiplier, rgb.green) &&
+           number(r, paths.swatchBlueMultiplier, rgb.blue) &&
+           r.set(path, &destination);
 }
 
-// The game may still dispatch events to the previous movie during teardown.
-// Never borrow its cached dimensions or issue recursive Scaleform calls.
+// DialogueMenu dims individual buttons to 40%. Allow for Flash rounding
+// but don't treat a different speech challenge colour as a used reply.
+inline constexpr double wheelUsedStrength = 0.4, listUsedStrength = 0.65;
+inline bool dimmed(const RGB& button, const RGB& full) {
+    auto matches = [](double channel, double reference) {
+        const double delta = channel - wheelUsedStrength*reference;
+        return delta >= -0.008 && delta <= 0.008;
+    };
+    return !(button == full) && matches(button.red, full.red) &&
+           matches(button.green, full.green) && matches(button.blue, full.blue);
+}
+inline constexpr RGB identity{1,1,1};
+inline bool tintClip(Root& r, const char* path, const RGB& tint) {
+    Value clip;
+    RGB old;
+    return snapshot(r, path, clip, old) && (old == tint || applyRGB(r, clip, tint, path));
+}
+inline void tintRows(Root& r, Handler& h, U32 mask) {
+    for (int i = 0; i < 4; ++i) {
+        const U32 bit = 1u << i;
+        if (!((h.dimMask ^ mask) & bit)) continue;
+        // The native list switches the text to black on selection.
+        // Tint just that field so black stays black and the bar stays bright.
+        const double value = mask & bit ? listUsedStrength : 1;
+        if (tintClip(r, buttons[i].textColour, {value, value, value})) h.dimMask ^= bit;
+        else if (h.log) h.log("hud-row-tint-failed", i);
+    }
+}
+inline void clearChecks(Root& r, Handler& h) {
+    if (!h.checkMask) return;
+    for (const auto& b : buttons) tintClip(r, b.rowColour, identity);
+    tintClip(r, paths.bracketColour, identity);
+    h.checkMask = 0;
+}
+inline bool bindBrackets(Root& r) {
+    // UpdateBrackets appends the pair after the list.
+    const Value index(1);
+    Value frame;
+    return read(r, paths.numChildren) == 2 &&
+           r.invoke(paths.getChildAt, &frame, &index, 1) &&
+           frame.objectOf(10) && r.set(paths.frameClip, &frame);
+}
+// A green parent would remove the red channel from a speech check. On
+// these pages only, give the parent a neutral tint and colour each native
+// entry (including its highlight) and the bracket pair independently.
+inline bool colourPage(Root& r, Handler& h, const RGB& full, const RGB* wheel) {
+    for (int i = 0; i < 4; ++i) {
+        const bool check = h.checkMask & (1u << i);
+        if (check && !wheel) continue; // HUD slider change, keep the game's checks.
+        if (!tintClip(r, buttons[i].rowColour, check ? wheel[i] : full)) return false;
+    }
+    h.palette = full;
+    return tintClip(r, paths.bracketColour, full);
+}
+inline void syncRows(Root& r, Handler& h, const RGB& full, const RGB& question) {
+    RGB wheel[4];
+    wheel[0] = question;
+    U32 used = 0;
+    for (int i = 0; i < 4; ++i) {
+        Value clip;
+        if (i && !snapshot(r, buttons[i].colour, clip, wheel[i])) {
+            wheel[i] = full;
+            if (h.log) h.log("hud-row-colour-unavailable", i);
+            continue;
+        }
+        if (dimmed(wheel[i], full)) used |= 1u << i;
+        else if (!(wheel[i] == full)) {
+            h.checkMask |= 1u << i;
+            if (h.log) h.log("hud-check-colour", (U32(i)<<24) | wheel[i].packed());
+        }
+    }
+    tintRows(r, h, used);
+    if (h.checkMask) {
+        const U32 checks = h.checkMask;
+        if (!bindBrackets(r)) h.checkMask = 0;
+        else if (!colourPage(r, h, full, wheel)) clearChecks(r, h);
+        if (!h.checkMask && h.log) h.log("hud-check-tint-failed", checks);
+    }
+    if (h.log) h.log("hud-dim-mask", h.dimMask);
+}
+inline void logAlpha(Root& r, Diagnostic log) {
+    const double value = read(r, listHost.opacity);
+    if (value >= 0 && value <= 1) log("hud-alpha", U32(value*100+0.5));
+    else log("hud-alpha-unavailable", 0);
+}
+inline void syncColour(Root& r, Handler& h, bool first) {
+    const char* path = h.held ? replyHost.colour : listHost.colour;
+    Value reference, destination;
+    RGB full, actual;
+    if (!snapshot(r, paths.colourSource, reference, full)) {
+        if (first && h.log) h.log("hud-colour-source-unavailable", 0);
+        return;
+    }
+    if (!snapshot(r, path, destination, actual)) {
+        if (first && h.log) h.log("hud-colour-target-unavailable", 0);
+        return;
+    }
+    if (h.recoloured && !(actual == h.applied)) h.recoloured = false;
+    if (first && h.log) {
+        h.log("hud-colour-source", full.packed());
+        h.log("hud-colour-before", actual.packed());
+    }
+    // Read the original Question before changing it. Confirmation moves
+    // these same entries to Neutral, so it must keep the same parent tint.
+    const bool refresh = !h.held && (first || (h.checkMask && !(full == h.palette)));
+    if (refresh) {
+        if (first) syncRows(r, h, full, actual);
+        else if (!colourPage(r, h, full, nullptr)) clearChecks(r, h);
+    }
+    const RGB& wanted = h.checkMask ? identity : full;
+    if (!(actual == wanted)) {
+        if ((refresh && !r.set(paths.swatch, &destination)) || !applyRGB(r, destination, wanted, path)) {
+            clearChecks(r, h);
+            if (first && h.log) h.log("hud-colour-write-failed", 0);
+            return;
+        }
+        if (!h.recoloured) h.original = actual;
+        h.applied = wanted;
+        h.recoloured = true;
+    }
+    if (first && h.log) {
+        Value check;
+        RGB result;
+        if (snapshot(r, path, check, result)) {
+            h.log(result == wanted ? "hud-colour-applied" : "hud-colour-mismatch", result.packed());
+        } else h.log("hud-colour-readback-failed", 0);
+    }
+}
+inline void restoreColour(Root& r, Handler& h) {
+    if (!h.recoloured) return;
+    const char* path = h.held ? replyHost.colour : listHost.colour;
+    h.recoloured = false;
+    Value destination;
+    RGB actual;
+    // A new prompt or speech check may already own a different button colour.
+    if (snapshot(r, path, destination, actual) && actual == h.applied)
+        applyRGB(r, destination, h.original, path);
+}
+
+inline bool listen(Root& r, const char* path, const char* event, Listener* listener, bool first = false) {
+    using Function = void (*)(Root*, Value*, Listener*, void*);
+    Value args[4] = {{}, {}, Value(false), Value(500)};
+    if (!string(r, args[0], event)) return false;
+    reinterpret_cast<Function>(r.methods[0x30])(&r, &args[1], listener, nullptr);
+    return args[1].object && call(r, path, args, first ? 4 : 2);
+}
+
+// Load the unmodified movie off stage. Its workshop screen, title,
+// confirmation prompt and button bar must never join the dialogue stage.
+inline bool load(Root& r) {
+    // Both movies define PlatformChangeEvent. Inherit the dialogue movie's
+    // type so the list accepts the existing stage's SetPlatform events.
+    Value loader, path, parent, context[2] = {Value(false), {}}, args[2];
+    return create(r, loader, "flash.display.Loader", 10) &&
+           r.set(paths.loader, &loader) &&
+           string(r, path, "Workshop_CaravanMenu.swf") &&
+           create(r, args[0], "flash.net.URLRequest", 8, &path, 1) &&
+           r.get(&parent, "root.loaderInfo.applicationDomain") &&
+           parent.objectOf(8) &&
+           create(r, context[1], "flash.system.ApplicationDomain", 8, &parent, 1) &&
+           create(r, args[1], "flash.system.LoaderContext", 8, context, 2) &&
+           call(r, paths.load, args, 2);
+}
+inline bool mount(Root& r, const char* from, const char* to) {
+    Value clip;
+    return r.get(&clip, from) && clip.objectOf(10) &&
+           r.set(to, &clip) && call(r, paths.addChild, &clip, 1);
+}
+
+// The list owns its entries, text format, selection and hit regions. Give
+// its native multiline layout the dialogue viewport instead of the narrow
+// settlement name column. Only the surrounding HUD clips need the result.
+// The stock border's origin sits about 0.5% in from the left edge.
+// Compensate at the current width so the brackets stay centred.
+inline constexpr int minWidth = 320, maxWidth = 800, maxHeight = 440, bottom = 180;
+// Insets include the outer half of the native two-unit bracket stroke.
+inline constexpr int padX = 12, padY = 7, stroke = 1, fieldInset = 20;
+inline bool resize(Root& r, Handler& h, int width) {
+    if (h.width == width) return true;
+    const int listWidth = width - 2*padX;
+    if (!number(r, paths.listBorderWidth, listWidth) ||
+        !number(r, paths.listX, padX+listWidth*0.005)) return false;
+    for (const auto& b : buttons)
+        if (!number(r, b.borderWidth, listWidth) || !number(r, b.fieldWidth, listWidth-fieldInset))
+            return false;
+    h.width = width;
+    return true;
+}
+// Measure the captions at full width. Keep the native
+// wrapping and row heights if any reply already needs more than one line.
+inline int fittedWidth(Root& r, const Button* only = nullptr) {
+    double longest = 0;
+    for (const auto& b : buttons) {
+        if (only && only != &b) continue;
+        if (read(r, b.lines) != 1) return maxWidth;
+        const double measured = read(r, b.textWidth);
+        if (!(measured > 0 && measured < maxWidth)) return maxWidth;
+        if (longest < measured) longest = measured;
+    }
+    // Include Flash's four-unit text gutter, then round up to an even width
+    // with room for fractional glyph advances.
+    const int width = (int(longest) + 2*padX + fieldInset + 8) & ~1;
+    return width < minWidth ? minWidth : width > maxWidth ? maxWidth : width;
+}
+inline bool bind(Root& r, Handler& h) {
+    Value group;
+    if (!create(r, group, "Shared.AS3.BSUIComponent", 10) || !r.set(paths.group, &group) ||
+        !flag(r, paths.visible, false) ||
+        !mount(r, paths.caravan, paths.choices)) return false;
+    // BSUIComponent draws its own brackets around the list at the final
+    // dimensions. The 2-unit stroke extends one unit past the padded bounds.
+    if (!text(r, paths.bracketStyle, "vertical")) return false;
+    struct Setting { uint16_t offset, value; };
+    static constexpr Setting settings[] = {
+        {offsetof(MenuPaths, bracketLineWidth), 2}, {offsetof(MenuPaths, bracketCornerLength), 4},
+        {offsetof(MenuPaths, bracketPaddingX), padX-stroke}, {offsetof(MenuPaths, bracketPaddingY), padY-stroke},
+        {offsetof(MenuPaths, listY), padY}, {offsetof(MenuPaths, listBorderX), 0},
+        {offsetof(MenuPaths, listBorderY), 0}, {offsetof(MenuPaths, listScrollUpY), 0}
+    };
+    for (const auto& setting : settings)
+        if (!number(r, reinterpret_cast<const char*>(&paths) + setting.offset, setting.value)) return false;
+    if (!text(r, paths.listTextOption, "Multi-Line")) return false;
+    for (int i = 0; i < 4; ++i) {
+        const Value index(i);
+        Value entry;
+        if (!r.invoke(paths.clipByIndex, &entry, &index, 1) ||
+            !entry.objectOf(10) || !r.set(buttons[i].row, &entry)) return false;
+    }
+    return listen(r, paths.listAddEventListener, "BSScrollingList::itemPress", &h.press, true);
+}
+
+// SetEntryText accepts HTML. Escape literal markup in dialogue strings.
+inline bool literal(Buffer& out, const char* p) {
+    for (; *p; ++p) {
+        const char c[] = {*p, 0};
+        if (!out.append(*p == '<' ? "&lt;" : *p == '>' ? "&gt;" : *p == '&' ? "&amp;" : c)) return false;
+    }
+    return true;
+}
+inline bool (*appendCaption)(Buffer&, U32, const char*);
+inline constexpr char captionStart[] = "<font face='$MAIN_Font_Bold' size='19'><b>";
+inline constexpr char captionEnd[] = "</b></font>";
+inline bool reply(Root& r, U32 index, Value& entry) {
+    const auto& b = buttons[index];
+    Value label;
+    if (!r.get(&label, b.caption)) return false;
+    const char* caption = label.asString();
+    if (!caption || !*caption) return false;
+    Buffer line;
+    line.clear();
+    return line.append(captionStart) &&
+           (appendCaption ? appendCaption(line, 3-index, caption) : literal(line, caption)) &&
+           line.append(captionEnd) && create(r, entry, "Object", 8) &&
+           r.set(paths.reply, &entry) && text(r, paths.replyText, line.bytes);
+}
+
+// Only one host carries the HUD at a time. The original wheel timelines
+// keep running, including the alpha of the player's chosen button.
+inline bool moveGroup(Root& r, const char* method) {
+    Value group;
+    return r.get(&group, paths.group) && group.objectOf(10) &&
+           call(r, method, &group, 1);
+}
+inline void detach(Root& r, Handler& h) {
+    if (!h.shown) return;
+    const Button& host = h.held ? replyHost : listHost;
+    restoreColour(r, h);
+    number(r, host.opacity, 0);
+    flag(r, host.children, false);
+    flag(r, paths.visible, false);
+    moveGroup(r, host.remove);
+    number(r, host.artY, h.artY);
+    number(r, host.scaleX, 1);
+    number(r, host.scaleY, 1);
+    if (h.keptVisible) {
+        // Leave a new page alone if the game already restarted this button.
+        if (read(r, replyHost.currentFrame) == 1) flag(r, replyHost.visible, false);
+        h.keptVisible = false;
+    }
+    h.shown = false;
+}
+inline void hide(Root& r, Handler& h) {
+    detach(r, h);
+    clearChecks(r, h);
+    tintRows(r, h, 0);
+    if (h.held) {
+        // InvalidateData lays out the four original rows on the next page.
+        for (const auto& b : buttons) number(r, b.rowScaleY, 1);
+        number(r, paths.scaleX, 1);
+        number(r, paths.scaleY, 1);
+        h.held = nullptr;
+    }
+}
+inline bool brackets(Root& r, bool enabled) {
+    const Value update(true);
+    return flag(r, paths.bShowBrackets, enabled) && call(r, paths.updateBrackets, &update, 1);
+}
+// The stock 720-unit HUD places the crosshair at 360, the speaker field
+// at 534 and FadeHolder's origin at 468. Leave 20 units clear at each end.
+inline constexpr int confirmationBottom = 534-20-468;
+inline constexpr int confirmationLimit = 534-360-2*20;
+inline bool show(Root& r, Handler& h, double height) {
+    const bool single = h.held != nullptr;
+    const Button& host = single ? replyHost : listHost;
+    double x, y;
+    if (!(height > 0 && height <= maxHeight) ||
+        !readNumber(r, host.x, x) || !readNumber(r, host.y, y) ||
+        !readNumber(r, host.artY, h.artY)) return false;
+    // The confirmation has no bracket margin. Anchor the visible row just
+    // above the subtitles, allowing wrapped replies to grow upwards.
+    const double scale = single && height > confirmationLimit ? confirmationLimit/height : 1;
+    const double top = (single ? confirmationBottom-(height+padY)*scale : bottom-2*padY-height)-y;
+    if (!brackets(r, false) || !number(r, paths.listBorderHeight, height) ||
+        !number(r, paths.listScrollDownY, height-8) || (!single && !brackets(r, true)) ||
+        (single && (!number(r, paths.scaleX, scale) || !number(r, paths.scaleY, scale))) ||
+        !number(r, paths.x, -h.width*scale/2-x) || !number(r, paths.y, top) ||
+        !moveGroup(r, host.add)) return false;
+    h.shown = true;
+    // Collapse the artwork inside Holder. Transforming Holder itself
+    // overrides its timeline and stops the native alpha fade.
+    // The HUD renderer applies the slider to the composited result.
+    // Keep Flash and the native background mask at full strength here.
+    if (!number(r, host.scaleX, 0) || !number(r, host.scaleY, 0) ||
+        !number(r, host.artY, top+(padY+height/2)*scale) ||
+        !flag(r, host.children, !single) || !flag(r, paths.visible, true) ||
+        !number(r, host.opacity, 1)) return false;
+    syncColour(r, h, true);
+    h.colourCountdown = 1;
+    return true;
+}
+inline bool fit(Root& r, Handler& h, const Button* only = nullptr) {
+    const int width = fittedWidth(r, only);
+    const int previous = h.width;
+    if (width >= previous) return true;
+    if (!resize(r, h, width)) return false;
+    // Keep the previous width if a replacement font adds a line.
+    for (const auto& b : buttons) {
+        if (only && only != &b) continue;
+        if (read(r, b.lines) != 1) return resize(r, h, previous);
+    }
+    return true;
+}
+inline bool populate(Root& r, Handler& h) {
+    Value rows[4], array;
+    for (int i = 0; i < 4; ++i)
+        if (!reply(r, i, rows[i])) return false;
+    if (!create(r, array, "Array", 9, rows, 4) || !resize(r, h, maxWidth) ||
+        !number(r, paths.listBorderHeight, maxHeight) ||
+        !number(r, paths.listSelectedIndex, -1) || !r.set(paths.listEntryList, &array) ||
+        !call(r, paths.invalidate) || read(r, paths.listItemsShown) != 4) return false;
+    if (!fit(r, h)) return false;
+    return show(r, h, read(r, paths.listShownItemsHeight));
+}
+
+inline bool confirm(Root& r, Handler& h, U32 index) {
+    const auto& selected = buttons[index];
+    // Hiding the shaded target removes its background. Reuse the same
+    // selected row under the unshaded button for the native fade.
+    detach(r, h);
+    h.held = &selected;
+    h.heldAlpha = 1;
+    // Keep the selected entry, its wrapping and its tint.
+    // Invisible clips still contribute to the HUD shader's bounds.
+    if (!number(r, paths.listSelectedIndex, index)) return false;
+    for (const auto& b : buttons) {
+        if (!number(r, b.rowY, 0) ||
+            (&b != &selected && !number(r, b.rowScaleY, 0))) return false;
+    }
+    if (!fit(r, h, &selected)) return false;
+    if (!show(r, h, read(r, selected.rowHeight))) return false;
+    if (h.log) h.log("hud-confirm", index);
+    return true;
+}
+
+// When a different button wins, Neutral finishes its shorter fade first.
+// Its timeline hides the outer clip on frame one. Only its artwork should
+// disappear while the selected reply still has time left.
+inline void keepReplyVisible(Root& r, Handler& h) {
+    if (h.held == &buttons[1] || h.keptVisible) return;
+    Value visible;
+    if (r.get(&visible, replyHost.visible) && visible.type == 2 && !visible.boolean)
+        h.keptVisible = flag(r, replyHost.visible, true);
+}
+
+// Leave the four input handlers and fade timelines running, including
+// controller presses. Only the list should be clickable while it is up.
+inline bool wheel(Root& r, bool on) {
+    bool ok = true;
+    for (const auto& b : buttons) {
+        ok &= number(r, b.opacity, on ? 1 : 0);
+        ok &= flag(r, b.mouse, on);
+        ok &= flag(r, b.children, on);
+    }
+    return ok;
+}
+inline void fallback(Handler& h, Root& r) {
+    if (h.shown) hide(r, h);
+    if (h.active) wheel(r, true);
+    h.shown = h.active = false;
+    h.state = Handler::failed;
+    if (h.log) h.log("wheel-fallback", h.frames);
+}
 struct Unlock {
     Handler* h;
     ~Unlock() { __atomic_store_n(&h->busy, 0u, __ATOMIC_RELEASE); }
 };
-// Alpha belongs to the game's fade and HUD settings. Never capture or
-// restore an intermediate fade value. Only undo a hide we made ourselves.
-inline bool panelVisibility(Root& root, bool show) {
-    constexpr auto path = "root.Menu_mc.FadeHolder_mc.visible";
-    if (!show) {
-        Value current;
-        if (!root.get(&current, path) || current.type != 2 || !current.boolean) return false;
-    }
-    Value value;
-    value.type = 2;
-    value.boolean = show;
-    return root.set(path, &value);
-}
-inline const volatile uint8_t* dialogueSubtitles;
-inline void (*restoreCase)(Root&, const Surface&, U32);
-
-// HideButtonHelp puts only the confirmed reply on this timeline.
-inline bool slowHide(Root& root, const Surface& row) {
-    Value label;
-    if (!root.get(&label, row.animation)) return false;
-    const char* text = label.asString();
-    if (!text) return false;
-    for (char c : "slowHideButton") if (*text++ != c) return false;
-    return true;
-}
-
-// Button hints rebuild their uppercase labels in the stage's render event,
-// after enterFrame. Run after the stock listeners, before the frame is shown.
-inline constexpr int renderPriority = -100;
-inline void afterRedraw(Listener* listener, Args* args) {
+inline void press(Listener* listener, Args* args) {
     auto* h = listener->owner;
-    if (h != __atomic_load_n(&current, __ATOMIC_ACQUIRE) ||
+    if (!args || !args->movie || !args->movie->root || !args->count || !args->values) return;
+    Root& r = *args->movie->root;
+    // The list's original event handler would open a destination prompt.
+    // Consume this one event before that listener can run.
+    Value empty;
+    empty.type = 1;
+    if (!r.set(paths.f3Event, args->values)) return;
+    const bool stopped = call(r, paths.stopEvent);
+    r.set(paths.f3Event, &empty);
+    if (!stopped || h != __atomic_load_n(&current, __ATOMIC_ACQUIRE) ||
         __atomic_exchange_n(&h->busy, 1u, __ATOMIC_ACQUIRE)) return;
     Unlock unlock{h};
-    if (!args || !args->movie || !args->movie->root || h->masked ||
-        (!h->visible && h->chosen >= 4) ||
-        !h->options.iCapitalisation || !restoreCase ||
-        h->revision != __atomic_load_n(&revision, __ATOMIC_ACQUIRE)) return;
-    h->renderSeen = true;
-    h->retryCase = 0;
-    if (h->chosen < 4)
-        restoreCase(*args->movie->root, surfaces[h->chosen], 3-h->chosen);
-    else
-        for (U32 i = 0; i < 4; ++i) restoreCase(*args->movie->root, surfaces[i], 3-i);
-}
-
-inline void style(Handler& h, Root& root, bool refresh) {
-    const auto& o = h.options;
-    const bool colors = o.customTextColors();
-    // A movie without stage render events needs a follow-up check on the
-    // frame after hover changes. Never poll for hover just for case otherwise.
-    const bool fallback = o.iCapitalisation && !h.renderSeen;
-    if (!fallback && !colors && !(refresh && o.iCapitalisation)) return;
-    const U32 retry = h.retryCase;
-    h.retryCase = 0;
-    for (U32 i = 0; i < 4; ++i) {
-        const auto& r = surfaces[i];
-        const U32 bit = 1u << i;
-        if (o.iCapitalisation && restoreCase && (refresh || (retry & bit)))
-            restoreCase(root, r, 3-i);
-        if (!fallback && !colors) continue;
-        Value over, down;
-        bool active = root.get(&over, r.over) && over.type == 2 && over.boolean;
-        if (colors && !active)
-            active = root.get(&down, r.pressed) && down.type == 2 && down.boolean;
-        const bool changed = bool(h.highlights & bit) != active;
-        if (changed) h.highlights ^= bit;
-        if (changed && fallback) h.retryCase |= bit;
-        if (!refresh && !changed) continue;
-        if (colors) {
-            Value v;
-            if (!root.get(&v, r.color) || !v.compatible(false)) continue;
-            const double color = v.type == 5 ? v.number : v.integer;
-            // Preserve the game's special colors (e.g. speech checks).
-            if (color != 0xffffff && color != o.color(true) && color != o.color(false)) continue;
-            if (color != o.color(active)) position(root, r.color, o.color(active));
-        }
+    if (!h->shown || h->held || h->stamp != __atomic_load_n(&revision, __ATOMIC_ACQUIRE)) return;
+    const double index = read(r, paths.listSelectedIndex);
+    if (!(index >= 0 && index < 4) || index != int(index)) return;
+    Value input[2] = {{}, Value(true)}, handled;
+    if (!string(r, input[0], bindings[int(index)].action)) return;
+    constexpr auto path = "root.Menu_mc.ProcessUserEvent";
+    if (r.invoke(path, &handled, input, 2) && handled.type == 2 && handled.boolean) {
+        input[1].boolean = false;
+        call(r, path, input, 2);
     }
 }
 
+inline bool chosen(Root& r, const Button& b) {
+    Value label;
+    if (!r.get(&label, b.timeline)) return false;
+    const char* p = label.asString();
+    if (!p) return false;
+    for (char c : "slowHideButton") if (*p++ != c) return false;
+    return true;
+}
 inline void frame(Listener* listener, Args* args) {
-    auto* self = listener->owner;
-    if (self != __atomic_load_n(&current, __ATOMIC_ACQUIRE) ||
-        __atomic_exchange_n(&self->busy, 1u, __ATOMIC_ACQUIRE)) return;
-    Unlock unlock{self};
-    if (!args || !args->movie || !args->movie->root) return;
-    Root& root = *args->movie->root;
-    // The movie reuses its old captions through the first fade-in frames.
-    // Mask the common parent only while opening. Child alpha still advances.
+    auto* h = listener->owner;
+    if (!args || !args->movie || !args->movie->root ||
+        h != __atomic_load_n(&current, __ATOMIC_ACQUIRE) ||
+        __atomic_exchange_n(&h->busy, 1u, __ATOMIC_ACQUIRE)) return;
+    Unlock unlock{h};
+    if (h->state == Handler::failed) return;
+    Root& r = *args->movie->root;
     const U32 stamp = __atomic_load_n(&revision, __ATOMIC_ACQUIRE);
-    bool complete = true, hidden = true, readable = true;
-    // If the first reply is chosen its alpha stays at one while the rest
-    // fade. Sample a second row only when the selected reply needs styling.
-    const bool subtitles = dialogueSubtitles && *dialogueSubtitles;
-    const bool trackChoice = subtitles || self->options.iCapitalisation;
-    const auto* lastSample = &surfaces[trackChoice ? 1 : 0];
-    double platform = 0;
-    const bool settled = self->visible && !self->remaining && !self->masked &&
-                         stamp == self->revision;
-    if (settled) metric(root, "root.Menu_mc.uiPlatform", platform);
-    for (const auto& s : surfaces) {
-        double alpha;
-        if (!metric(root, s.alpha, alpha)) { readable = false; break; }
-        if (alpha < 0.99) complete = false;
-        if (alpha > 0) hidden = false;
-        if (&s == lastSample && settled && platform == self->platform && complete) {
-            style(*self, root, false);
-            return;
+    // A single selected reply can remain opaque while the others fade.
+    // On an idle page two samples suffice to distinguish that case.
+    bool complete = true, opening = false;
+    for (const auto& b : buttons) {
+        const double alpha = read(r, b.alpha);
+        if (alpha < 0) { fallback(*h, r); return; }
+        if (alpha > 0) opening = true;
+        if (alpha < 0.99) {
+            complete = false;
+            if (opening || h->state != Handler::pending) break;
         }
-    }
-    // Keep the stock animation running so input and the next branch work.
-    // A held button alone is not a selection. Only handle the slow exit.
-    if (readable && !complete && !hidden && trackChoice && stamp == self->revision &&
-        (self->visible || self->chosen < 4)) {
-        if (self->chosen == 4) {
-            for (U32 i = 0; i < 4; ++i)
-                if (slowHide(root, surfaces[i])) { self->chosen = i; break; }
-        }
-        if (self->chosen < 4) {
-            self->visible = false;
-            self->opening = 20;
-            if (subtitles) {
-                if (!self->masked) self->masked = panelVisibility(root, false);
-            } else {
-                if (self->masked) self->masked = !panelVisibility(root, true);
-                if (restoreCase) restoreCase(root, surfaces[self->chosen], 3-self->chosen);
+        if (&b == buttons+1 && h->shown && !h->held && stamp == h->stamp) {
+            // Check once after the first render, then periodically for HUD
+            // colour changes or a new game tint without rebuilding the list.
+            if (--h->colourCountdown == 0) {
+                syncColour(r, *h, false);
+                h->colourCountdown = 15;
             }
             return;
         }
     }
-    self->chosen = 4;
-    if (readable && hidden) {
-        if (self->visible && self->report) self->report("rows-hidden", self->revision);
-        self->visible = false;
-        self->opening = 0;
-    }
-    if (readable && !self->visible && self->opening < 20) {
-        if (hidden) {
-            // No captions can show here. Leave the parent available for
-            // stock speech challenges and other non-choice animations.
-            if (self->masked && panelVisibility(root, true)) self->masked = false;
-            return;
-        }
-        if (!self->masked) self->masked = panelVisibility(root, false);
-        ++self->opening;
-        // Allow one tick for stock text assignment, or up to five if the
-        // game reopens without issuing any new prompts.
-        if (self->opening < 20 && (!complete || self->opening == 1 ||
-            (stamp == self->revision && self->opening < 5))) return;
-    }
-    if (self->masked && panelVisibility(root, true)) self->masked = false;
-    if (!readable || !complete) {
-        if (self->visible && self->report) self->report("rows-hidden", self->revision);
-        if (self->visible) self->opening = 20; // leave the outgoing fade alone
-        self->visible = false;
+    if (h->state == Handler::pending && opening) {
+        // Start during the first button fade, before the wheel flashes.
+        if (h->log) h->log("hud-request", stamp);
+        h->active = true;
+        if (!wheel(r, false) || !load(r)) { fallback(*h, r); return; }
+        h->state = Handler::loading;
         return;
     }
-    if (!settled) metric(root, "root.Menu_mc.uiPlatform", platform);
-    if (!self->visible || stamp != self->revision || platform != self->platform) {
-        self->visible = true;
-        self->revision = stamp;
-        self->platform = platform;
-        self->remaining = 4; // allow stock text and icons to settle
-        if (self->report) self->report("rows-visible", stamp);
+    if (h->held && complete) {
+        if (stamp != h->stamp) h->recoloured = false;
+        hide(r, *h);
     }
-    style(*self, root, true);
-    if (!self->remaining) return;
-    for (const auto& s : surfaces) {
-        Value pressed;
-        if (root.get(&pressed, s.pressed) && pressed.type == 2 && pressed.boolean) return;
+    if (!complete) {
+        h->settling = false;
+        if (!h->shown) return;
+        if (stamp != h->stamp) {
+            h->recoloured = false;
+            hide(r, *h);
+            return;
+        }
+        if (!h->held) {
+            // Only the confirmed button runs slowHideButton. Closing or
+            // walking away can fade all four without selecting any of them.
+            for (U32 i = 0; i < 4; ++i) {
+                if (!chosen(r, buttons[i])) continue;
+                if (!confirm(r, *h, i)) {
+                    if (h->log) h->log("hud-confirm-failed", i);
+                    hide(r, *h);
+                    return;
+                }
+                break;
+            }
+        }
+        const double fade = h->held && chosen(r, *h->held) ? read(r, h->held->alpha) : 0;
+        if (!(fade > 0 && fade <= 1)) {
+            hide(r, *h);
+            return;
+        }
+        keepReplyVisible(r, *h);
+        if (fade != h->heldAlpha) {
+            if (!number(r, replyHost.opacity, fade)) { hide(r, *h); return; }
+            h->heldAlpha = fade;
+        }
+        return;
     }
-    bool first = !self->geometry.valid;
-    if (reflow(root, self->geometry, self->options)) {
-        if (first && self->ready) self->ready();
-        if (!--self->remaining && self->report) self->report("rows-settled", stamp);
-    } else if (!--self->remaining && self->report) {
-        self->report("rows-skipped", stamp);
+    if (h->state == Handler::loading) {
+        Value ready;
+        if (!r.get(&ready, paths.caravanReady) || ready.type != 2 || !ready.boolean) {
+            if (++h->frames >= 45) fallback(*h, r);
+            return;
+        }
+        if (h->log) h->log("hud-loaded", stamp);
+        if (!bind(r, *h)) { fallback(*h, r); return; }
+        h->state = Handler::bound;
+        if (h->log) h->log("hud-bound", stamp);
+    }
+    // Wait a frame for the stock hints to finish updating the captions.
+    if (!h->settling || h->stamp != stamp) {
+        // A new set of buttons can replace a page without a fade. Its
+        // full-bright Question can match our tint. Don't put back the old one.
+        if (h->stamp != stamp) h->recoloured = false;
+        if (h->shown) hide(r, *h);
+        h->shown = false;
+        h->stamp = stamp;
+        h->settling = true;
+        return;
+    }
+    if (h->shown) return;
+    if (!populate(r, *h)) { fallback(*h, r); return; }
+    if (h->log) {
+        logAlpha(r, h->log);
+        const double w = read(r, "root.Menu_mc.FadeHolder_mc.Question.width"), y = read(r, "root.Menu_mc.FadeHolder_mc.Question.height");
+        if (w > 0 && w < 65535 && y > 0 && y < 65535)
+            h->log("hud-bounds", (U32(w+0.5)<<16) | U32(y+0.5));
+        h->log("hud-page", stamp);
     }
 }
-inline constexpr Dispatch dispatch{[](Listener*, U32){}, frame};
-inline constexpr Dispatch renderDispatch{[](Listener*, U32){}, afterRedraw};
-// Keep an owner reference per slot. Scaleform adds a reference when it
-// creates the function and releases it when the movie no longer needs it.
-inline Handler handlers[8]{};
 
-inline bool watch(Root& root, void (*ready)(), Diagnostic report, const Options& options) {
-    using String = void (*)(Root*, Value*, const char*);
-    auto string = reinterpret_cast<String>(root.methods[0x2c]);
-    using Create = void (*)(Root*, Value*, Listener*, void*);
-    auto create = reinterpret_cast<Create>(root.methods[0x30]);
-    if (!create || !string) return false;
+// Keep a process-lifetime reference per listener. A replaced movie may
+// finish dispatching after its successor has already attached.
+inline Dispatch tickDispatch, pressDispatch;
+inline void prepare() {
+    // Bind callbacks once at load time so the DLL needs no saved pointers.
+    preparePaths();
+    auto destroy = [](Listener*, U32){};
+    tickDispatch = {destroy, frame};
+    pressDispatch = {destroy, press};
+}
+inline Handler handlers[8]{};
+inline bool attach(View* view, void (*reset)(), Diagnostic log) {
+    if (!view || !view->root) return false;
+    Root& r = *view->root;
+    constexpr int needed[] = {0x2c,0x2e,0x30,0x31,0x32,0x39};
+    for (int index : needed) if (!r.methods[index]) return false;
+    for (const auto& button : buttons) {
+        Value label;
+        if (!r.get(&label, button.caption) || !label.asString() || read(r, button.alpha) < 0) return false;
+    }
     __atomic_store_n(&current, static_cast<Handler*>(nullptr), __ATOMIC_RELEASE);
+    reset();
     for (auto& h : handlers) {
         if (__atomic_exchange_n(&h.busy, 1u, __ATOMIC_ACQUIRE)) continue;
         Unlock unlock{&h};
         if (!h.tick.methods) {
-            h.tick = {&dispatch, 1, &h};
-            h.render = {&renderDispatch, 1, &h};
+            h.tick = {&tickDispatch, 1, &h};
+            h.press = {&pressDispatch, 1, &h};
         }
         if (__atomic_load_n(&h.tick.references, __ATOMIC_ACQUIRE) != 1 ||
-            __atomic_load_n(&h.render.references, __ATOMIC_ACQUIRE) != 1) continue;
-        h.geometry = {};
-        h.options = options;
-        h.highlights = h.retryCase = 0;
-        h.renderSeen = false;
-        h.chosen = 4;
-        h.ready = ready;
-        h.report = report;
-        h.visible = h.masked = false;
-        h.revision = __atomic_load_n(&revision, __ATOMIC_ACQUIRE);
-        h.opening = 0;
-        Value args[2], result;
-        string(&root, &args[0], "enterFrame");
-        create(&root, &args[1], &h.tick, nullptr);
-        if (report) report("listener-type", args[1].type);
-        if (!args[1].object || !root.draw("root.Menu_mc.addEventListener", &result, args, 2)) {
-            if (report) report("listener-failed", args[1].type);
-            return false;
-        }
-        if (options.iCapitalisation) {
-            Value render[4], registered;
-            string(&root, &render[0], "render");
-            create(&root, &render[1], &h.render, nullptr);
-            render[2].type = 2;
-            render[2].boolean = false;
-            render[3].type = 3;
-            render[3].integer = renderPriority;
-            if (render[1].object)
-                root.draw("root.stage.addEventListener", &registered, render, 4);
+            __atomic_load_n(&h.press.references, __ATOMIC_ACQUIRE) != 1) continue;
+        h.state = Handler::pending;
+        h.held = nullptr;
+        h.keptVisible = false;
+        h.recoloured = false;
+        h.checkMask = h.dimMask = h.width = 0;
+        h.frames = h.stamp = 0;
+        h.settling = false;
+        h.active = h.shown = false;
+#ifdef F3_DIAGNOSTICS
+        h.log = log;
+#endif
+        if (!listen(r, "root.Menu_mc.addEventListener", "enterFrame", &h.tick)) return false;
+        // The engine reads this property when it constructs the shader target.
+        // Request it at movie initialization, before loading the workshop clips.
+        h.active = number(r, listHost.opacity, 0);
+        const bool shade = h.active && flag(r, listHost.shade, true);
+        const bool plain = flag(r, replyHost.shade, false);
+        if (log) {
+            Value property;
+            const bool set = shade && r.get(&property, listHost.shade) &&
+                             property.type == 2 && property.boolean;
+            log(set ? "hud-shade-request" : "hud-shade-unavailable", 0);
+            Value unshaded;
+            const bool off = plain && r.get(&unshaded, replyHost.shade) &&
+                             unshaded.type == 2 && !unshaded.boolean;
+            log(off ? "hud-plain-request" : "hud-plain-unavailable", 0);
         }
         __atomic_store_n(&current, &h, __ATOMIC_RELEASE);
+        if (log) log("hud-watching", 0);
         return true;
     }
-    if (report) report("listeners-busy", 0);
     return false;
-}
-enum class Attach { unrelated, original, arranged, panel, watching };
-
-// The first four blocks in layout have eight properties per button.
-// Keep the original property types and exact coordinates for the default.
-inline Change configured(size_t index, const Options& o) {
-    Change c = layout[index];
-    if (index < 32) {
-        const auto& row = surfaces[3-index/8];
-        switch (index%8) {
-            case 0:
-                if (o.padding) {
-                    c.percent = true;
-                    c.value = o.origin(row.left)*100;
-                }
-                break;
-            case 1: c.value += o.bottom()-144; break;
-            case 2: case 3: c.value = 9*o.iFontSize / 10.0; break;
-            case 5: c.value = o.labelWidth(); break;
-            case 6: c.value = o.sBackground; break;
-        }
-    }
-    return c;
-}
-
-inline Attach attach(View* view, void (*started)() = nullptr, void (*ready)() = nullptr, Diagnostic report = nullptr, void (*configure)(Options&) = nullptr) {
-    if (!view || !view->root) return Attach::unrelated;
-    Root& root = *view->root;
-    constexpr size_t count = sizeof(layout)/sizeof(layout[0]);
-    Value original[count];
-    // Check every property before changing anything. Normal menu creation,
-    // registration and input continue even when the tree is incompatible.
-    for (size_t i = 0; i < count; ++i) {
-        if (!root.get(&original[i], layout[i].path) || !original[i].compatible(layout[i].flag))
-            return i ? Attach::original : Attach::unrelated;
-        if (!i && started) started();
-    }
-    Options options;
-    if (configure) configure(options);
-    if (options.padding) {
-        // Measure the stage and the stock safe-area anchor once per movie.
-        double x, y, dx, dy, w, h;
-        if (metric(root, "root.Menu_mc.x", x) && metric(root, "root.Menu_mc.y", y) &&
-            metric(root, "root.Menu_mc.FadeHolder_mc.x", dx) &&
-            metric(root, "root.Menu_mc.FadeHolder_mc.y", dy) && x > 0 && y > 0) {
-            options.anchorX = x + dx;
-            options.anchorY = y + dy;
-            if (metric(root, "root.stage.stageWidth", w) && metric(root, "root.stage.stageHeight", h)
-                && w >= 800 && h >= 450 && x > w*0.45 && x < w*0.55 && y > h*0.75 && y <= h) {
-                options.screenWidth = int(w);
-                options.screenHeight = int(h);
-            }
-        }
-    }
-    for (size_t i = 0; i < count; ++i) {
-        const auto change = configured(i, options);
-        Value value;
-        if (change.flag) {
-            value.type = 2;
-            value.boolean = change.value != 0;
-        } else if (change.percent) {
-            value.type = 5;
-            value.number = change.value / 100.0;
-        } else {
-            value.type = 3;
-            value.integer = int(change.value);
-        }
-        if (!root.set(change.path, &value)) {
-            while (i) {
-                --i;
-                root.set(layout[i].path, &original[i]);
-            }
-            return Attach::original;
-        }
-    }
-    for (const auto& s : surfaces) {
-        if (options.iSpacing) position(root, s.buttonY, options.iSpacing / (2 * options.scale()));
-        if (!options.bIcons) {
-            Value hidden;
-            hidden.type = 2;
-            hidden.boolean = false;
-            root.set(s.iconVisible, &hidden);
-        }
-        if (!paintRow(root, s, 59, options)) return Attach::arranged;
-    }
-    return watch(root, ready, report, options) ? Attach::watching : Attach::panel;
 }
 }

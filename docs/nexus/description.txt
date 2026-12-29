@@ -2,24 +2,24 @@ I always liked being able to read through my replies in Fallout 3. In Fallout 4 
 
 So I swapped the wheel for a simple list. You can read the full line before you pick it, and you still use the same buttons. If the game has a few different lines for one choice, the mod sticks with the one it showed you, even if you leave the menu open for a while.
 
-[b]How does it compare to other dialogue mods?[/b]
+[b]What’s new in 0.4.0?[/b]
 
-I wanted a simpler, more modern alternative to [url=https://www.nexusmods.com/fallout4/mods/1235]Full Dialogue Interface[/url]. Fallout 4 already has the words for each reply, so the mod reads them straight from the game as you talk to someone. That keeps the download small and leaves your language files alone.
+If you’ve ever picked a settlement for a supply line, you’ve already seen the list I’m using. It fits the longest reply on the page and follows your HUD colour and opacity. Short replies get a smaller box and longer ones wrap.
 
-[url=https://www.nexusmods.com/fallout4/mods/27216]Extended Dialogue Interface[/url] also shows full replies and lets modders add more than four choices. If you’re happy with the original four, this is a simpler option. It leaves the menu file alone, which may help avoid conflicts with other UI mods.
+The button icons are gone and the text keeps its original capitalisation where possible. Replies you’ve used are a little dimmer until you highlight them. Speech checks keep their colours. Once you pick a reply, the box disappears and your line stays just above the subtitles for a moment.
 
 [b]Getting started[/b]
 
-You’ll need the Steam version of Fallout 4 [b]1.11.240[/b] and [url=https://f4se.silverlock.org/]F4SE 0.7.9[/url]. Install the ZIP with your mod manager, enable it and launch the game through F4SE.
+You’ll need the Steam version of Fallout 4 [b]1.11.240[/b] and [url=https://f4se.silverlock.org/]F4SE 0.7.9[/url]. Install [b]F3dialog-0.4.0.zip[/b] with your mod manager, enable it and launch through F4SE.
 
-The written line can differ a bit from the recording. If you see “Preview unavailable,” you can still pick the original reply.
+[b]Updating from 0.3.0?[/b] Replace the old install so its MCM page and reset script don’t get left behind. In Mod Organizer 2, choose [b]Replace[/b] when prompted. This version is a single DLL and uses the game’s HUD settings. If you prefer the individual layout and colour options, [url=https://github.com/Whackyorb/Fallout-3-Dialogue/releases/tag/v0.3.0]0.3.0 is still available[/url].
 
-With dialogue subtitles on, the list disappears as soon as you pick a reply so the two don’t overlap. With them off, your reply stays on screen briefly.
+The written line can differ a bit from the recording. If you see “Preview unavailable,” you can still pick the original reply. If another UI mod changes the controls the list needs, you may see the original dialogue wheel.
 
-[b]Changing the look[/b]
+[b]How does it compare to other dialogue mods?[/b]
 
-If you use [url=https://www.nexusmods.com/fallout4/mods/21497]Mod Configuration Menu[/url], open [b]Fallout 3 Dialogue[/b] to change the font size, colours, spacing and position of the list or hide the button icons. Set [b]Capitalisation[/b] to [b]Original[/b] if you’d rather read your replies in mixed case.
+I wanted a lightweight alternative to [url=https://www.nexusmods.com/fallout4/mods/1235]Full Dialogue Interface[/url]. Fallout 4 already has the words for each reply, so the plugin reads them straight from the game as you talk to someone. That keeps the download small and leaves your language files alone.
 
-Changes apply the next time you open a conversation. MCM is optional. Without it you get the same layout and all caps as before.
+[url=https://www.nexusmods.com/fallout4/mods/27216]Extended Dialogue Interface[/url] also shows full replies and lets modders add more than four choices. If you’re happy with the original four, this is a simpler option. It leaves the menu file alone, which may help avoid conflicts with other UI mods.
 
 You can find the source code on [url=https://github.com/Whackyorb/Fallout-3-Dialogue]GitHub[/url]. If you run into a bug, please [url=https://github.com/Whackyorb/Fallout-3-Dialogue/issues]open an issue there[/url]. Let me know who you were talking to and what happened so I can try to reproduce it.

@@ -1,183 +1,278 @@
+// Test harness only. No compiled UI or game asset is shipped with F3dialog.
 import flash.Lib;
+import flash.geom.ColorTransform;
 import flash.display.Loader;
 import flash.events.Event;
 import flash.net.URLRequest;
-import flash.text.TextField;
 
-// Apply the DLL's property writes to the installed movie in a test-only
-// player. Supply mock game callbacks and original sample replies.
 class Fixture {
-    static function check(ok:Bool, message:String):Void {
-        if (!ok) { Lib.trace("Failed: " + message); throw new flash.errors.Error(message); }
+    static function check(ok:Bool, why:String) {
+        if (!ok) throw new flash.errors.Error(why);
     }
-    static function main():Void {
+    static function main() {
         var stock = new Loader();
         Lib.current.addChild(stock);
         stock.contentLoaderInfo.addEventListener(Event.COMPLETE, function(_) {
-            var host:Dynamic = stock.content;
-            check(host.Menu_mc.FadeHolder_mc.Positive != null, "dialogue path before registration");
-            Layout.apply(host);
-            run(host.Menu_mc);
-        });
-        stock.load(new URLRequest("stock.swf"));
-    }
-
-    static function run(menu:Dynamic):Void {
-        var calls:Array<UInt> = [];
-        var widgets:Array<Dynamic> = [];
-        menu.BGSCodeObj = {
-            registerObjects: function(a, b, x, y, status) {
-                widgets = [a,b,x,y,status];
-            },
-            onButtonRelease: function(slot:UInt) {
-                calls.push(slot);
-                Lib.trace("choice " + slot);
-            },
-            OnSpeechChallengeAnimComplete: function() Lib.trace("challenge done")
-        };
-        menu.onCodeObjCreate();
-        check(widgets.length == 5 && widgets[4] != null, "registration");
-        menu.SetPlatform(0,false);
-        menu.EnableMenu();
-        var lines = ["All right. I'll take the first watch.",
-            "We're not leaving anyone behind. Go back and get them.",
-            "You want us to cross that bridge in the dark with no lights, no radio, and a pack of hungry dogs on the other side?",
-            "Did you see which way the caravan went?"];
-        for (i in 0...4) menu.SetButtonText(i, lines[i]);
-        menu.ShowButtonHelp();
-        var events = ["MultiActivateA","MultiActivateB","MultiActivateX","MultiActivateY"];
-        function verify(controller:Bool) {
-            var prev:Float = 0;
-            for (slot in [3,2,1,0]) {
-                check(widgets[slot].Holder.alpha >= 0.99, "fully shown row");
-                var button:Dynamic = widgets[slot].Holder.Button_mc;
-                var label:TextField = button.textField_tf;
-                var badge:flash.display.MovieClip = button.IconHolderInstance.IconAnimInstance;
-                var bounds = label.getBounds(Lib.current);
-                var icon = badge.getBounds(Lib.current);
-                check(Math.abs(bounds.left - 235) < 0.3, "aligned label " + slot);
-                check(Math.abs(icon.x + icon.width / 2 - 201.25) < 0.3, "center icon " + slot);
-                check(Math.abs(icon.y + icon.height / 2 - bounds.y - bounds.height / 2) < 1.2, "vertical center " + slot);
-                if (slot != 3) check(bounds.top - prev < 9, "no excess space");
-                check(button.visible && label.visible, "visible choice " + slot);
-                check(bounds.top >= prev && bounds.bottom <= 720, "row bounds");
-                check(bounds.top >= 390 && bounds.width <= 820, "compact list");
-                check(bounds.left > 0 && bounds.right < 1280, "horizontal bounds");
-                check(icon.x > 0 && icon.x < bounds.left, "left icon " + slot);
-                check(label.text.toLowerCase() == lines[slot].toLowerCase(), "preview " + slot);
-                prev = bounds.bottom;
-                if (slot == 2 && lines[2].length > 50) {
-                    check(label.numLines > 1 && label.maxScrollV == 1, "line wrapping");
-                    if (!controller) Lib.trace("target " + Math.round(bounds.y + bounds.height/2));
-                }
-            }
-        }
-        var root = menu.parent;
-        var longReply = lines[2];
-        var frame = 0;
-        var caseChanges = 0;
-        var target:Dynamic = widgets[2].Holder.Button_mc;
-        var reply:TextField = target.textField_tf;
-        // Repeat the native listener's registration against the real movie.
-        // Check the physical mouse transition both at render and on the next tick.
-        root.stage.addEventListener(Event.RENDER, function(_) {
-            if (frame < 123 || calls.length == 5 || reply.text == lines[2]) return;
-            check(reply.text == lines[2].toUpperCase(), "stock button redrew capitals");
-            reply.text = lines[2];
-            if (target.bMouseOver == (caseChanges % 2 == 0)) {
-                ++caseChanges;
-                Lib.trace("case change " + caseChanges);
-            }
-        }, false, Layout.renderPriority);
-        Lib.current.addEventListener(Event.ENTER_FRAME, function tick(_) {
-            frame++;
-            if (frame == 12) Layout.mixed(root);
-            if (frame == 18) {
-                verify(false);
-                lines[2] = "No.";
-                menu.SetButtonText(2, lines[2]);
-            }
-            if (frame == 21) Layout.compact(root);
-            if (frame == 24) {
-                verify(false);
-                lines[2] = longReply;
-                menu.SetButtonText(2, lines[2]);
-            }
-            if (frame == 27) Layout.mixed(root);
-            if (frame == 29) {
-                verify(false);
-                for (i in 0...4) {
-                    check(menu.ProcessUserEvent(events[i], true), "press");
-                    check(calls.length == i, "early input");
-                    menu.ProcessUserEvent(events[i], false);
-                    check(calls.length == i+1 && calls[i] == i, "release mapping");
-                }
-                menu.HideButtonHelp();
-            }
-            if (frame == 30) {
-                for (i in 0...4) {
-                    check(widgets[i].currentLabel == (i == 3 ? "slowHideButton" : "hideButton"), "selection timeline");
-                    check((widgets[i].Holder.alpha >= 0.99) == (i == 3), "first row held");
-                }
-            }
-            if (frame == 45) {
-                check(widgets[3].currentLabel == "slowHideButton", "chosen reply lingers");
-                for (i in 0...3) check(widgets[i].Holder.alpha == 0, "other rows hidden");
-            }
-            if (frame == 97) {
-                for (i in 0...4) check(widgets[i].Holder.alpha == 0, "fade ended");
-                // Reuse the same stock menu for a new branch after the question.
-                check(calls[3] == 3, "question selected");
-                lines = ["I'll wait by the north gate.",
-                    "The scouts should stay here.",
-                    "We'll take the long way around the ridge, then meet the others at the old water tower before sunrise.",
-                    "Who else knows about the crossing?"];
+            var root:Dynamic = stock.content;
+            var menu:Dynamic = root.Menu_mc;
+            var holder:Dynamic = menu.FadeHolder_mc;
+            var slots:Array<Dynamic> = [holder.Question, holder.Neutral, holder.Negative, holder.Positive];
+            var calls:Array<Int> = [];
+            var target:Dynamic = null;
+            Layout.init(root);
+            menu.BGSCodeObj = {
+                registerObjects:function(a,b,x,y,status) {
+                    target = y;
+                    check(status==holder.SpeechChallengeAnim_mc, "registered tint source");
+                    check(target==holder.Question && target.bUseShadedBackground, "registered shade target");
+                    check(x==holder.Neutral && x.bUseShadedBackground==false, "unshaded confirmation target");
+                },
+                onButtonRelease:function(i:Int) { calls.push(i); },
+                OnSpeechChallengeAnimComplete:function() {}
+            };
+            menu.onCodeObjCreate();
+            menu.SetPlatform(0,false);
+            menu.EnableMenu();
+            var lines = ["My Pip-Boy? OK.", "No, thanks.",
+                "Could you head to Sanctuary and see if the others need anything before we leave for Diamond City? I need to know what to bring.",
+                "Would you like to trade?"];
+            function open() {
                 for (i in 0...4) menu.SetButtonText(i,lines[i]);
-                menu.SetPlatform(1,false);
                 menu.ShowButtonHelp();
             }
-            if (frame == 98) {
-                menu.FadeHolder_mc.alpha = 0.4;
-                menu.FadeHolder_mc.visible = false;
+            // The original caption extends past the list on the first page.
+            lines[3]=lines[2];
+            open();
+            var hud:Dynamic = null;
+            var actions = ["MultiActivateY","MultiActivateX","MultiActivateB","MultiActivateA"];
+            function select(i:Int) {
+                check(menu.ProcessUserEvent(actions[i],true), "press");
+                menu.ProcessUserEvent(actions[i],false);
             }
-            if (frame == 99) menu.FadeHolder_mc.alpha = 1;
-            if (frame == 107) {
-                check(menu.FadeHolder_mc.alpha == 1, "game opacity preserved");
-                for (i in 0...4) check(widgets[i].Holder.alpha >= 0.99, "hidden row fade");
-                menu.FadeHolder_mc.visible = true;
+            function press(e:Event) {
+                e.stopImmediatePropagation();
+                select(hud.choices.selectedIndex);
             }
-            if (frame == 112) Layout.pad(root);
-            if (frame == 115) {
-                verify(true);
-                menu.SetPlatform(0,false);
+            var skillPage=true;
+            var green=[0.07,1.0,0.08], yellow=[0.94,1.0,0.22], red=[1.0,0.0,0.0], white=[1.0,1.0,1.0];
+            var tints=[green,yellow,green,red];
+            function checkRGB(c:ColorTransform,rgb:Array<Float>,label:String) {
+                check(Math.abs(c.redMultiplier-rgb[0])<0.01 && Math.abs(c.greenMultiplier-rgb[1])<0.01 &&
+                    Math.abs(c.blueMultiplier-rgb[2])<0.01,label);
             }
-            if (frame == 119) Layout.mixed(root);
-            if (frame == 123) {
-                verify(false);
-                reply.text = lines[2];
-                Lib.trace("fixture passed");
-            }
-            if (frame > 123 && calls.length == 4)
-                check(reply.text == lines[2], "original case after redraw");
-            if (calls.length == 5) {
-                check(calls[4] == 2, "mouse routing");
-                Lib.current.removeEventListener(Event.ENTER_FRAME, tick);
-                Layout.custom(root);
+            function checkTints(active:Bool) {
                 for (i in 0...4) {
-                    var button:Dynamic = widgets[i].Holder.Button_mc;
-                    var label:TextField = button.textField_tf;
-                    label.text = lines[i];
-                    label.textColor = 0xffd764;
-                    check(label.text == lines[i] && label.textColor == 0xffd764, "case and color");
-                    check(!button.IconHolderInstance.IconAnimInstance.visible, "icons hidden");
-                    check(widgets[i].alpha == 1, "stock row opacity");
-                    var left = i >= 2 ? -980 : -40;
-                    check(Math.abs(640 + widgets[i].x + left * widgets[i].scaleX - 128) < 0.2, "left padding");
-                    check(label.background && label.backgroundColor == 0x112233 && label.width == 913, "custom background and width");
-                    check(Math.abs(widgets[i].scaleX - 0.945) < 0.001 && button.y > 5, "scale and spacing");
+                    var row:Dynamic=hud.choices.GetClipByIndex(i);
+                    var c:ColorTransform=row.textField.transform.colorTransform;
+                    var expected=active && i%2==0 ? 0.65 : 1.0;
+                    check(Math.abs(c.redMultiplier-expected)<0.01 && Math.abs(c.greenMultiplier-expected)<0.01 &&
+                        Math.abs(c.blueMultiplier-expected)<0.01 && c.alphaMultiplier==1, "text tint "+i);
+                    var bar:ColorTransform=row.border.transform.colorTransform;
+                    bar.concat(row.transform.colorTransform);
+                    checkRGB(bar,active && skillPage ? tints[i] : white,"entry and undimmed highlight "+i);
                 }
-                Lib.trace("click passed");
             }
+            function highlight(index:Int):Float {
+                var row:Dynamic=hud.choices.GetClipByIndex(index);
+                var field:flash.text.TextField=row.textField;
+                check(row.border.alpha>0 && field.getTextFormat(0,1).color==0, "black text on highlight");
+                checkTints(true);
+                return row.border.alpha;
+            }
+            function checkStyle(field:flash.text.TextField, original:String) {
+                check(field.text==original,"caption only, original case "+field.text);
+                var fmt=field.getTextFormat(0,field.text.length);
+                check(fmt.font=="$MAIN_Font_Bold" && fmt.bold && fmt.size==19,"Bold 19");
+            }
+            function populate(?overrideLine:String, overrideIndex:Int=3) {
+                var entries = [];
+                for (i in 0...4) {
+                    var button:Dynamic = slots[i].Holder.Button_mc;
+                    var original=lines[3-i];
+                    check(button.textField_tf.text==original.toUpperCase(),"native uppercase caption");
+                    if (overrideLine!=null && i==overrideIndex) original=overrideLine;
+                    var styled=Layout.caption(original);
+                    entries.push({text:styled});
+                }
+                var list:Dynamic = hud.choices;
+                Layout.resize(root,hud,800);
+                list.border.height = 440;
+                list.selectedIndex = -1;
+                list.entryList = entries;
+                list.InvalidateData();
+                check(list.itemsShown == 4, "four replies");
+                var width=320;
+                for (i in 0...4) {
+                    var field:flash.text.TextField=list.GetClipByIndex(i).textField;
+                    if (field.numLines!=1) width=800;
+                    else width=Std.int(Math.max(width,Math.min(800,(Std.int(field.textWidth)+52)&~1)));
+                }
+                if (width<800) Layout.resize(root,hud,width);
+                for (i in 0...4) {
+                    var row:Dynamic=list.GetClipByIndex(i);
+                    checkStyle(row.textField,overrideLine!=null && i==overrideIndex ? overrideLine : lines[3-i]);
+                    check(row.textField.maxScrollV==1 && (width==800 || row.textField.numLines==1), "no extra wrapping");
+                    check(Math.abs(row.border.width-width+24)<0.2, "hit area follows width");
+                }
+                var height:Float = list.shownItemsHeight;
+                // Simulate the wheel tints. The native renderer is absent here.
+                var rgb= skillPage ? green : [0.15,0.51,0.93];
+                var source:Dynamic=holder.SpeechChallengeAnim_mc;
+                source.transform.colorTransform=new ColorTransform(rgb[0],rgb[1],rgb[2],0);
+                for (i in 0...4) {
+                    var scale=i%2==0 ? 0.4 : 1.0;
+                    var tint=skillPage ? tints[i] : rgb;
+                    slots[i].transform.colorTransform=new ColorTransform(scale*tint[0],scale*tint[1],scale*tint[2],0);
+                }
+                if (skillPage) Layout.skill_show(root,hud,height,width);
+                else Layout.show(root,hud,height,width);
+                checkTints(true);
+                var colour:ColorTransform=list.transform.colorTransform;
+                colour.concat(hud.transform.colorTransform);
+                colour.concat(target.transform.colorTransform);
+                checkRGB(colour,skillPage ? white : rgb,"inherit RGB once");
+                var frame:ColorTransform=hud.getChildAt(1).transform.colorTransform;
+                frame.concat(hud.transform.colorTransform);
+                frame.concat(target.transform.colorTransform);
+                checkRGB(frame,rgb,"brackets keep HUD colour");
+                check(colour.alphaMultiplier==1 && frame.alphaMultiplier==1 && target.alpha==1 &&
+                    source.alpha==0, "full Flash alpha before native HUD compositing");
+                var bounds:flash.geom.Rectangle = target.getBounds(holder);
+                var rows:flash.geom.Rectangle = list.getBounds(holder);
+                Lib.trace("width "+width+" height "+height+" rows "+rows+" bounds "+bounds);
+                check(Math.abs(rows.left-bounds.left-12)<0.2 && Math.abs(bounds.right-rows.right-12)<0.2,
+                    "side padding");
+                check(Math.abs(rows.top-bounds.top-7)<0.2 && Math.abs(bounds.bottom-rows.bottom-7)<0.2,
+                    "vertical padding");
+                check(bounds.containsRect(hud.getBounds(holder)), "full list inside registered area");
+                check(Math.abs(bounds.x+width/2)<0.2 && Math.abs(bounds.bottom-180)<2, "dialogue position");
+                check(hud.numChildren==2 && list.parent==hud && hud.bShowBrackets &&
+                    hud.bracketLineWidth==2 && hud.bracketCornerLength==4 && hud.BracketStyle=="vertical",
+                    "native thin brackets");
+                check(hud.parent==target && target.visible && target.mouseChildren, "live target");
+                check(Math.abs(bounds.width-width)<2 && Math.abs(bounds.height-height-14)<3, "fitted target");
+            }
+            var usedAlpha:Float=0;
+            function checkConfirmation(original:String) {
+                var row:Dynamic=hud.choices.GetClipByIndex(1);
+                var plain:Dynamic=holder.Neutral;
+                check(!plain.mouseChildren && hud.choices.selectedIndex==1, "confirmation is read only");
+                check(target.alpha==0 && hud.parent==plain && plain.alpha==1 && plain.visible && !hud.bShowBrackets,
+                    "only the unshaded control is active");
+                var tint:ColorTransform=row.transform.colorTransform;
+                tint.concat(plain.transform.colorTransform);
+                checkRGB(tint,skillPage ? yellow : [0.15,0.51,0.93],"confirmation tint");
+                checkStyle(row.textField,original);
+                check(highlight(1)==usedAlpha, "same selection bar");
+                for (i in 0...4)
+                    check(hud.choices.GetClipByIndex(i).scaleY==(i==1 ? 1 : 0), "only selected row");
+                var bounds:flash.geom.Rectangle=plain.getBounds(Lib.current);
+                check(bounds.top>=379 && bounds.bottom<=515, "clear crosshair and speaker");
+                check(Math.abs(bounds.x+bounds.width/2-640)<1 && Math.abs(bounds.bottom-514)<1,
+                    "bottom-aligned confirmation");
+                check(Math.abs(bounds.height-row.height*hud.scaleY)<2, "no frame around highlight");
+                Lib.trace("confirmation "+bounds);
+            }
+            var t=0, clicked=0;
+            var firstHeight:Float = 0, firstWidth:Float = 0;
+            Lib.current.addEventListener(Event.ENTER_FRAME, function tick(_) {
+                t++;
+                if (t==15) Layout.load(root);
+                if (t<16) return;
+                if (hud==null) {
+                    var src:Dynamic = holder.f3Source.content;
+                    if (src==null) return;
+                    check(src.stage==null, "workshop remains off stage");
+                    if (!src.CaravanList_mc.initialized) {
+                        check(t<80, "offstage init");
+                        return;
+                    }
+                    Layout.bind(root,press);
+                    hud=holder.f3Hud;
+                    populate();
+                    firstHeight=target.height;
+                    firstWidth=target.width;
+                    var row:Dynamic = hud.choices.GetClipByIndex(1);
+                    check(row.textField.numLines>1 && row.textField.maxScrollV==1,"native wrapping");
+                    var rect=hud.choices.GetClipByIndex(0).getBounds(Lib.current);
+                    Lib.trace("used "+Std.int(rect.x+rect.width/2)+" "+Std.int(rect.y+rect.height/2));
+                    rect=row.getBounds(Lib.current);
+                    Lib.trace("target "+Std.int(rect.x+rect.width/2)+" "+Std.int(rect.y+rect.height/2));
+                }
+                if (usedAlpha==0 && hud.choices.selectedIndex==0) {
+                    usedAlpha=highlight(0);
+                    Lib.trace("used highlighted");
+                }
+                if (calls.length==0) return;
+                if (clicked==0) {
+                    check(calls.join(",")=="2" && hud.choices.selectedIndex==1,"native click");
+                    check(highlight(1)==usedAlpha,"same highlight on new and used replies");
+                    var previous:Dynamic=hud.choices.GetClipByIndex(0);
+                    check(previous.border.alpha==0 && previous.textField.getTextFormat(3,4).color==0xffffff,
+                        "restore used text after moving away");
+                    check(target.width==firstWidth && target.height==firstHeight, "stable bounds on hover");
+                    checkStyle(hud.choices.GetClipByIndex(1).textField,lines[2]);
+                    checkTints(true);
+                    clicked=t;
+                    menu.HideButtonHelp();
+                }
+                if (t==clicked+1) {
+                    check(slots[1].currentLabel=="slowHideButton","chosen reply");
+                    Layout.skill_confirm(root,hud,800);
+                }
+                if (t>clicked+1 && t<=clicked+34 && !holder.Neutral.visible) Layout.reveal(root);
+                if (t==clicked+2 || t==clicked+20) checkConfirmation(lines[2]);
+                if (t==clicked+6) menu.SetPlatform(1,false);
+                if (t==clicked+20) {
+                    check(menu.uiPlatform==1,"controller switch during fade");
+                    check(slots[0].Holder.alpha==0 && slots[1].Holder.alpha==1,"independent button timelines");
+                }
+                if (t==clicked+34)
+                    check(slots[1].Holder.alpha>0 && slots[1].Holder.alpha<1,"native fade in progress");
+                if (t==clicked+65) {
+                    check(slots[1].Holder.alpha==0,"native fade finished");
+                    Layout.skill_hide(root,hud);
+                    checkRGB(holder.Neutral.transform.colorTransform,yellow,"restore wheel check");
+                    checkRGB(hud.frameClip.transform.colorTransform,white,"reset brackets");
+                    checkTints(false);
+                    skillPage=false;
+                    check(target.Holder.Button_mc.y==hud.oldY,"restore wheel position");
+                    check(holder.Neutral.alpha==0 && holder.Neutral.Holder.Button_mc.scaleX==1 &&
+                        holder.Neutral.Holder.Button_mc.scaleY==1 && holder.Neutral.Holder.Button_mc.y==hud.neutralY,
+                        "restore confirmation control");
+                    check(Math.abs(target.transform.colorTransform.greenMultiplier-0.4)<0.01,"restore tint");
+                    check(hud.parent==null && target.alpha==0 && target.Holder.Button_mc.scaleX==1 && target.Holder.Button_mc.scaleY==1,"hide");
+                }
+                if (t==clicked+70) {
+                    lines[2]="Later.";
+                    lines[3]="Trade?";
+                    menu.SetPlatform(1,false);
+                    open();
+                }
+                if (t==clicked+86) {
+                    populate();
+                    check(target.height<firstHeight && Math.abs(target.width-320)<2, "shorter branch");
+                    checkStyle(hud.choices.GetClipByIndex(1).textField,"Later.");
+                    Layout.confirm(root,hud,320);
+                    checkConfirmation("Later.");
+                    Layout.hide(root,hud);
+                    var longReply=[for (i in 0...9) "We need to head back to the trading post."].join(" ");
+                    populate(longReply,1);
+                    Layout.confirm(root,hud,800);
+                    checkConfirmation(longReply);
+                    check(hud.scaleX<1 && hud.scaleX==hud.scaleY,"keep long replies clear of subtitles");
+                    Layout.hide(root,hud);
+                    populate("I need to find the trading post first.");
+                    var longest:Dynamic=hud.choices.GetClipByIndex(3).textField;
+                    check(target.width>320 && target.width<800 && longest.width-longest.textWidth>=6 &&
+                        longest.width-longest.textWidth<=8, "fit the longest reply");
+                    for (i in 0...4) select(i);
+                    check(calls.join(",")=="2,3,2,1,0", "controller slots");
+                    Lib.trace("HUD passed");
+                    Lib.current.removeEventListener(Event.ENTER_FRAME,tick);
+                }
+            });
         });
+        stock.load(new URLRequest("stock.swf"));
     }
 }
