@@ -134,6 +134,11 @@ mockDialogueBase:
     add rdx, 0x10
     call assignName
 
+# An incompatible PlayUISound must disable audio alone.
+.section .audio,"xr"
+.org 0x570
+    ret
+
 .section .menubase,"xr"
 .org 0x640
 mockBase:

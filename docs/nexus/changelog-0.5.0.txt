@@ -1,0 +1,7 @@
+Replies now use the centred text and selection highlight from Fallout 4’s loot list.
+
+Moving between replies and confirming a choice plays the game’s menu sounds.
+
+Your chosen line fades where you selected it, keeping its size and wrapping. It can move temporarily to avoid subtitles and other visible HUD elements.
+
+Supports moving and resizing the list with Bartender. Fallout 3 Dialogue still works on its own.

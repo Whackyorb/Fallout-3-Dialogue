@@ -88,7 +88,7 @@ void start(Byte* base) {
     plugin = GetModuleHandleA("F3dialog.dll");
     extender = GetModuleHandleA("f4se_1_11_240.dll");
     Line row;
-    row.add("F3dialog 0.4.0-diag tick=");
+    row.add("F3dialog 0.5.0-diag tick=");
     row.hex(GetTickCount());
     row.add(AddVectoredExceptionHandler(1, observe) ? " observer ready" : " observer unavailable");
     row.write();

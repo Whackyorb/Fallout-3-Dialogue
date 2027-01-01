@@ -9,12 +9,15 @@ namespace {
 bool emit, ready, visible, missing, down, wheelVisible;
 bool targetLive, attached, shaded, children, failShow;
 double scaleX = 1, scaleY = 1, artY = 0;
-int loads, draws, presses, stop, row, indexUsed;
+int loads, lootLoads, draws, presses, stop, row, indexUsed;
 double alpha = 1;
-Listener *ticker, *pick;
+Listener *ticker, *pick, *focus;
+int focusSounds, confirmations;
+bool rejectFocus;
 double targetOpacity, heldOpacity, panelX, panelY, panelScale=1, rowHeight=36;
 double scales[4] = {1,1,1,1};
 int choice=1;
+Box chosenBounds{};
 bool emittingConfirm, unshaded, confirming, framed, plainVisible=true;
 double plainY=0, plainScale=1;
 int opacityWrites, colourWrites;
@@ -30,7 +33,7 @@ RGB wheelColours[4] = {dim, source, dim, source};
 RGB rows[4] = {white, white, white, white};
 RGB entries[4] = {white, white, white, white}, frameTint=white;
 int entryWrites;
-bool mixed, noFrame;
+bool mixed, noFrame, lootReady, noIndicator;
 Transform sample;
 const char* samplePath;
 double widths[] = {140, 723, 210, 110};
@@ -50,6 +53,11 @@ const char* const lines[] = {
 };
 
 bool same(const char* a, const char* b) { return std::strcmp(a,b) == 0; }
+void play(const char* descriptor) {
+    if (same(descriptor,"UIMenuFocus")) ++focusSounds;
+    else if (same(descriptor,"UIMenuOK")) ++confirmations;
+    else assert(false);
+}
 void record(const char* event, U32 value) {
     if (same(event,"hud-colour-applied")) loggedColour=value;
     if (same(event,"hud-colour-before")) loggedBefore=value;
@@ -66,7 +74,7 @@ void createValue(Root*, Value* v, const char* name, const Value* args, U32 n) {
         assert(n==2 && !args[0].boolean && args[1].type==8);
         v->type=8;
     } else if (same(name,"Object") || same(name,"flash.net.URLRequest")) {
-        if (n) assert(n == 1 && same(args[0].asString(),"Workshop_CaravanMenu.swf"));
+        if (n) assert(n == 1 && (same(args[0].asString(),"Workshop_CaravanMenu.swf") || same(args[0].asString(),"HUDMenu.swf")));
         v->type = 8;
     } else if (same(name,"Array")) {
         assert(n == 4);
@@ -84,9 +92,21 @@ void makeFunction(Root*, Value* v, Listener* fn, void*) {
 }
 bool get(Root* root, Value* v, const char* path) {
     v->type = 5;
+    if (chosenBounds.valid()) {
+        if (same(path,"root")) { v->type=10; v->object=root; return true; }
+        if (same(path,"root.f3Rect.x")) { v->number=chosenBounds.x; return true; }
+        if (same(path,"root.f3Rect.y")) { v->number=chosenBounds.y; return true; }
+        if (same(path,"root.f3Rect.width")) { v->number=chosenBounds.w; return true; }
+        if (same(path,"root.f3Rect.height")) { v->number=chosenBounds.h; return true; }
+    }
     for (int i=0; i<4; ++i) {
         const auto& b = buttons[i];
+        if (same(path,paths.indicator) && noIndicator) return false;
+        if (same(path,b.border) || same(path,b.field) || same(path,paths.itemName) || same(path,paths.indicator)) {
+            v->type=10; v->object=const_cast<char*>(path); return true;
+        }
         if (same(path,b.caption)) { stringValue(root,v,lines[i]); return true; }
+        if (same(path,b.rowY)) { v->number=i*36; return true; }
         if (same(path,b.rowHeight)) { v->number=rowHeight; return true; }
         if (same(path,b.alpha)) { v->number = alpha; return true; }
         if (same(path,b.textWidth)) { v->number=widths[i]; return true; }
@@ -111,6 +131,7 @@ bool get(Root* root, Value* v, const char* path) {
         }
         if (same(path,b.timeline)) { stringValue(root,v,i==choice?"slowHideButton":"hideButton"); return true; }
     }
+    if (same(path,paths.lootReady) && !lootReady) return false;
     if (same(path,"root.loaderInfo.applicationDomain")) { v->type=8; v->object=v; }
     else if (same(path,"root.Menu_mc.FadeHolder_mc.f3Hud")) {
         v->type=10;
@@ -154,7 +175,7 @@ bool set(Root*, const char* path, const Value* v, U32 mode) {
     if (std::strstr(path,".choices.selectedIndex")) indexUsed=int(v->number);
     if (std::strstr(path,".reply.text")) {
         const std::string markup=v->asString();
-        assert(markup.starts_with(captionStart) && markup.ends_with(captionEnd));
+        assert(markup.find("<font")==std::string::npos);
         assert(markup.find("$Controller")==std::string::npos);
     }
     if (std::strstr(path,".f3Hud.visible")) {
@@ -236,15 +257,14 @@ bool set(Root*, const char* path, const Value* v, U32 mode) {
         case 2: std::puts(v->boolean?"true;":"false;"); break;
         case 5:
             // Emit the measured movie values in place of the mock's 176-unit page and button offset.
-            if (emittingConfirm && std::strstr(path,".f3Hud.scale")) std::puts("scale;");
-            else if (emittingConfirm && std::strstr(path,".f3Hud.x"))
-                std::puts("-width*scale/2-root.Menu_mc.FadeHolder_mc.Neutral.x;");
+            if (emittingConfirm && std::strstr(path,".f3Hud.x"))
+                std::puts("-width/2-root.Menu_mc.FadeHolder_mc.Neutral.x;");
             else if (emittingConfirm && std::strstr(path,".f3Hud.y"))
-                std::printf("%d-(height+%d)*scale-root.Menu_mc.FadeHolder_mc.Neutral.y;\n",confirmationBottom,padY);
+                std::puts("top-root.Menu_mc.FadeHolder_mc.Neutral.y;");
             else if (same(path,replyHost.artY))
-                std::puts(restoring ? "hud.neutralY;" : "hud.y+(7+height/2)*scale;");
-            else if (sizing && std::strstr(path,".choices.x"))
-                std::printf("%d+(width-%d)*0.005;\n",padX,2*padX);
+                std::puts(restoring ? "hud.neutralY;" : "hud.y+7+height/2;");
+            else if (sizing && same(path,paths.listBorderX))
+                std::printf("(width-%d)*0.005-%.2f;\n",2*padX,rowOrigin);
             else if (sizing) std::printf("width%+.3f;\n",v->number-maxWidth);
             else if (std::strstr(path,".f3Hud.x"))
                 std::puts("-width/2-root.Menu_mc.FadeHolder_mc.Question.x;");
@@ -262,7 +282,7 @@ bool set(Root*, const char* path, const Value* v, U32 mode) {
             if (same(value,"Shared.AS3.BSUIComponent"))
                 std::puts("untyped __new__(root.loaderInfo.applicationDomain.getDefinition(\"Shared.AS3.BSUIComponent\"));");
             else if (std::strstr(value,"flash.")) std::printf("new %s();\n",value);
-            else if (std::strstr(path,".row")) std::printf("hud.choices.GetClipByIndex(%d);\n",row);
+            else if (same(value,"clip")) std::printf("hud.choices.GetClipByIndex(%d);\n",row);
             else std::printf("%s;\n",value);
             if (same(value,"Shared.AS3.BSUIComponent")) std::puts("    var hud:Dynamic=root.Menu_mc.FadeHolder_mc.f3Hud;");
             break;
@@ -273,18 +293,29 @@ bool set(Root*, const char* path, const Value* v, U32 mode) {
 }
 bool invoke(Root*, const char* path, Value* result, const Value* args, U32 n) {
     assert(!std::strstr(path,".graphics"));
-    if (std::strstr(path,"addEventListener")) {
+    if (std::strstr(path,".getBounds")) {
+        assert(same(path,buttons[choice].rowBounds) && args->objectOf(10) && n==1);
+        result->type=8;
+        result->object=&chosenBounds;
+    } else if (std::strstr(path,"addEventListener")) {
         auto* handler = static_cast<Listener*>(args[1].object);
         if (same(args[0].asString(),"enterFrame")) ticker=handler;
-        else {
+        else if (same(args[0].asString(),"BSScrollingList::playFocusSound")) {
+            assert(n==2 && same(path,paths.listAddEventListener));
+            if (rejectFocus) return false;
+            focus=handler;
+            if (emit) std::printf("    if (focus!=null) %s(\"%s\",focus);\n",path,args[0].asString());
+        } else {
             assert(n==4 && same(args[0].asString(),"BSScrollingList::itemPress") && args[3].integer>0);
             pick=handler;
             if (emit) std::printf("    %s(\"%s\",press,false,%d);\n",path,args[0].asString(),args[3].integer);
         }
     } else if (std::strstr(path,".load")) {
         assert(n==2 && args[1].type==8);
-        ++loads;
-        if (emit) std::printf("    %s(new flash.net.URLRequest(\"Workshop_CaravanMenu.swf\"),new flash.system.LoaderContext(false,new flash.system.ApplicationDomain(root.loaderInfo.applicationDomain)));\n", path);
+        const bool loot=same(path,paths.loadLoot);
+        if (loot) ++lootLoads;
+        else ++loads;
+        if (emit) std::printf("    %s(new flash.net.URLRequest(\"%s\"),new flash.system.LoaderContext(false,new flash.system.ApplicationDomain(root.loaderInfo.applicationDomain)));\n", path,loot ? "HUDMenu.swf" : "Workshop_CaravanMenu.swf");
     } else if (std::strstr(path,".f3Hud.getChildAt")) {
         assert(framed && !noFrame && n==1 && args->type==3 && args->integer==1);
         result->type=10;
@@ -347,6 +378,7 @@ int main(int argc, char**) {
     assert(same(listHost.add,"root.Menu_mc.FadeHolder_mc.Question.addChild"));
     assert(same(buttons[2].caption,"root.Menu_mc.FadeHolder_mc.Negative.Holder.Button_mc.textField_tf.text"));
     assert(same(buttons[3].textColour,"root.Menu_mc.FadeHolder_mc.f3Hud.rowPositive.textField.transform.colorTransform"));
+    menuSound=play;
     emit=argc>1;
     if (emit) std::puts("class Layout { public static function init(root:Dynamic) {");
     assert(attach(&view, []{}, emit ? nullptr : record) && shaded && unshaded);
@@ -354,7 +386,7 @@ int main(int argc, char**) {
         std::puts("} public static function load(root:Dynamic) {");
         assert(wheel(root,false));
         assert(load(root));
-        std::puts("} public static function bind(root:Dynamic,press:Dynamic) {");
+        std::puts("} public static function bind(root:Dynamic,press:Dynamic,?focus:Dynamic) {");
         assert(bind(root,*ticker->owner));
         std::puts("} public static function resize(root:Dynamic,hud:Dynamic,width:Int) {");
         sizing=true;
@@ -374,7 +406,7 @@ int main(int argc, char**) {
             std::puts("    var height:Float=hud.rowNeutral.height;");
             std::puts("    hud.neutralY=root.Menu_mc.FadeHolder_mc.Neutral.Holder.Button_mc.y;");
             std::printf("    hud.neutralTint=%s;\n",replyHost.colour);
-            std::printf("    var scale=Math.min(1,%d/height);\n",confirmationLimit);
+            std::puts("    var top:Float=hud.y+root.Menu_mc.FadeHolder_mc.Question.y+hud.rowNeutral.y;");
             if (!checks) wheelColours[1]=dim;
             emittingConfirm=true;
             rowHeight=176;
@@ -390,7 +422,7 @@ int main(int argc, char**) {
         keepReplyVisible(root,*ticker->owner);
         assert(plainVisible);
         std::puts("} public static function caption(s:String) {");
-        std::printf("    return \"%s\"+StringTools.htmlEscape(s)+\"%s\";\n",captionStart,captionEnd);
+        std::puts("    return StringTools.htmlEscape(s);");
         std::puts("} }");
         return 0;
     }
@@ -424,14 +456,17 @@ int main(int argc, char**) {
     auto step=[&](int n) { while (n--) ticker->methods->invoke(ticker,&args); };
     alpha=0;
     step(12);
-    assert(loads==0 && !targetLive);
+    assert(lootLoads==loads && loads==0 && !targetLive);
     alpha=0.2;
     step(1);
-    assert(loads==1 && !visible && !wheelVisible);
+    assert(lootLoads==loads && loads==1 && !visible && !wheelVisible);
     alpha=1;
     step(3);
-    assert(loads==1 && !visible);
+    assert(lootLoads==loads && loads==1 && !visible);
     ready=true;
+    step(3);
+    assert(!visible && !pick && !draws); // The HUD can load after the workshop.
+    lootReady=true;
     step(3);
     assert(pick && visible && !wheelVisible && draws==1);
     assert(targetLive && attached && children && scaleX==0 && scaleY==0 && artY==111.5);
@@ -458,6 +493,18 @@ int main(int argc, char**) {
     Value e;
     e.type=8;
     Args event{nullptr,&view,nullptr,nullptr,&e,1};
+    assert(focus && !focusSounds && !confirmations);
+    auto hover=[&](int index) {
+        indexUsed=index;
+        focus->methods->invoke(focus,&event);
+    };
+    hover(-1);
+    hover(4);
+    assert(!focusSounds);
+    hover(0);
+    step(60);
+    hover(3);
+    assert(focusSounds==2 && !stop && !presses && !confirmations);
     for (int i=0; i<4; ++i) {
         indexUsed=i;
         pick->methods->invoke(pick,&event);
@@ -467,7 +514,8 @@ int main(int argc, char**) {
     // reply while the list is still open and the parent is already bright.
     promptsChanged();
     pick->methods->invoke(pick,&event);
-    assert(presses==4 && stop==5);
+    hover(1);
+    assert(presses==4 && stop==5 && !confirmations && focusSounds==2);
     step(1);
     assert(!visible && !targetLive && !attached && scaleX==1 && scaleY==1 && artY==0);
     assert(target==source && !h.recoloured);
@@ -489,22 +537,34 @@ int main(int argc, char**) {
     step(1);
     assert(draws==3 && target==source && viewport==566 && rows[0]==white);
     assert(panelX==-viewport/2-13 && panelY==16.5);
-    // Collapse the existing list on the native confirmation timeline.
+    // A 150% zoomed row. A subtitle can start after the player clicks.
+    chosenBounds={100,500,813,54};
     alpha=0.6;
     step(1);
     assert(visible && attached && !children && h.held==&buttons[1] && indexUsed==1);
     assert(confirming && !framed && plainScale==0 && scaleY==1 && wheelColours[1]==source);
-    assert(viewport==320 && panelX-15==-160 && panelY+1+7+rowHeight+468==514 && panelScale==1);
+    assert(viewport==566 && panelX-15==-283 && panelY+1==h.listTop+36 && panelScale==1);
     assert(scales[0]==0 && scales[1]==1 && scales[2]==0 && scales[3]==0);
     assert(targetOpacity==0 && heldOpacity==0.6 && draws==3);
     pick->methods->invoke(pick,&event);
-    assert(presses==4 && stop==6);
+    hover(1);
+    assert(presses==4 && stop==6 && confirmations==1 && focusSounds==2);
+    Occupied subtitles{};
+    subtitles.add({365,530,550,58});
+    hudLayout.publish(hudLayout.serial,subtitles);
     alpha=0.25;
     step(1);
+    assert(panelY+1==h.listTop+36-20 && panelX-15==-283 && viewport==566);
+    step(2);
+    assert(panelY+1==h.listTop+36-20); // no cumulative shift
+    hudLayout.publish(hudLayout.serial,{});
+    step(1);
+    assert(panelY+1==h.listTop+36 && h.selected.w==813 && h.selected.h==54);
+    chosenBounds={};
     assert(targetOpacity==0 && heldOpacity==0.25);
     const auto stable=opacityWrites;
     step(6);
-    assert(opacityWrites==stable && visible && h.held);
+    assert(opacityWrites==stable && visible && h.held && confirmations==1);
     alpha=0;
     step(3);
     assert(!visible && !h.held && !attached && artY==0);
@@ -521,8 +581,8 @@ int main(int argc, char**) {
     rowHeight=268;
     alpha=0.8;
     step(1);
-    assert(h.held==buttons && scales[0]==1 && scales[1]==0 && panelScale==0.5);
-    assert(panelY+1+468+7*panelScale==380 && panelX-15==-viewport*panelScale/2);
+    assert(h.held==buttons && scales[0]==1 && scales[1]==0 && panelScale==1);
+    assert(panelY+1==h.listTop && panelX-15==-viewport/2);
     assert(heldOpacity==0.8 && targetOpacity==0 && !framed);
     plainVisible=false;
     step(1);
@@ -538,6 +598,8 @@ int main(int argc, char**) {
     alpha=0.7;
     step(1);
     assert(!visible && !h.held && !attached);
+    hover(0);
+    assert(confirmations==2 && focusSounds==2); // ordinary close has no chosen reply
     // Exercise all four wheel positions with a pure green HUD. A shared
     // green transform would make red checks black. A chosen row must also
     // survive being reparented to a differently coloured Neutral button.
@@ -563,6 +625,7 @@ int main(int argc, char**) {
         const RGB selectedTint=entries[selected];
         alpha=0.75;
         step(1);
+        assert(confirmations==3+selected);
         assert(h.held==buttons+selected && target==yellow && wheelColours[1]==white);
         assert(entries[selected]==selectedTint && heldOpacity==0.75);
         alpha=0;
@@ -591,14 +654,50 @@ int main(int argc, char**) {
     ready=false;
     assert(attach(&view, []{}, nullptr) && old!=ticker);
     old->methods->invoke(old,&args);
+    hover(2);
+    assert(focusSounds==2 && confirmations==6);
     step(125);
-    assert(loads==2 && wheelVisible && !visible && ticker->owner->state==Handler::failed);
+    assert(lootLoads==loads && loads==2 && wheelVisible && !visible && ticker->owner->state==Handler::failed);
+
+    // A missing HUD or an incompatible inventory row must restore every
+    // original button even when the workshop list itself is ready.
+    ready=true;
+    lootReady=false;
+    assert(attach(&view, []{}, nullptr));
+    step(60);
+    assert(wheelVisible && !visible && ticker->owner->state==Handler::failed);
+    lootReady=noIndicator=true;
+    assert(attach(&view, []{}, nullptr));
+    step(4);
+    assert(wheelVisible && !visible && !attached && ticker->owner->state==Handler::failed);
+    noIndicator=false;
 
     // A failed property write after addChild must leave the original wheel usable.
     missing=false;
     ready=failShow=true;
     assert(attach(&view, []{}, nullptr));
     step(4);
-    assert(loads==3 && ticker->owner->state==Handler::failed);
+    assert(lootLoads==loads && loads==5 && ticker->owner->state==Handler::failed);
     assert(!visible && wheelVisible && targetLive && children && !attached && scaleX==1 && scaleY==1);
+
+    // A missing audio function or listener must never prevent a choice.
+    failShow=false;
+    for (bool unavailable : {false,true}) {
+        menuSound=unavailable ? nullptr : play;
+        rejectFocus=!unavailable;
+        focus=nullptr;
+        alpha=1;
+        choice=1;
+        assert(attach(&view, []{}, nullptr));
+        step(4);
+        assert(visible && !wheelVisible && pick && !focus);
+        indexUsed=1;
+        pick->methods->invoke(pick,&event);
+        alpha=0.5;
+        step(2);
+        assert(ticker->owner->held==&buttons[1] && confirmations==7);
+        alpha=0;
+        step(1);
+    }
+    assert(presses==6 && stop==8 && focusSounds==2);
 }

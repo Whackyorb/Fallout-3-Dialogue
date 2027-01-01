@@ -2,15 +2,21 @@ I always liked being able to read through my replies in Fallout 3. In Fallout 4 
 
 So I swapped the wheel for a simple list. You can read the full line before you pick it, and you still use the same buttons. If the game has a few different lines for one choice, the mod sticks with the one it showed you, even if you leave the menu open for a while.
 
-[b]What’s new in 0.4.0?[/b]
+[b]What’s new in 0.5.0?[/b]
 
-If you’ve ever picked a settlement for a supply line, you’ve already seen the list I’m using. It fits the longest reply on the page and follows your HUD colour and opacity. Short replies get a smaller box and longer ones wrap.
+When you choose a reply, the box disappears and the line fades out where you selected it. It keeps the same size and line breaks, even after you move or resize the list with Bartender. If it would cover subtitles or another visible HUD element, the reply shifts to the nearest clear space it can find. Your saved layout stays the same.
 
-The button icons are gone and the text keeps its original capitalisation where possible. Replies you’ve used are a little dimmer until you highlight them. Speech checks keep their colours. Once you pick a reply, the box disappears and your line stays just above the subtitles for a moment.
+Moving to a different reply plays Fallout’s menu focus sound. Choosing a reply plays the same confirmation sound whether you use the mouse, keyboard or controller.
+
+Replies use the centred text and selection highlight from Fallout 4’s loot menu. The list still fits the longest reply on the page and follows your HUD colour and opacity. Short replies get a smaller box and longer ones wrap. You can use this layout with or without Bartender.
+
+The button icons are gone and the text keeps its original capitalisation where possible. Replies you’ve used are a little dimmer until you highlight them. Speech checks keep their colours.
 
 [b]Getting started[/b]
 
-You’ll need the Steam version of Fallout 4 [b]1.11.240[/b] and [url=https://f4se.silverlock.org/]F4SE 0.7.9[/url]. Install [b]F3dialog-0.4.0.zip[/b] with your mod manager, enable it and launch through F4SE.
+You’ll need the Steam version of Fallout 4 [b]1.11.240[/b] and [url=https://f4se.silverlock.org/]F4SE 0.7.9[/url]. Install [b]F3dialog-0.5.0.zip[/b] with your mod manager, enable it and launch through F4SE.
+
+[b]Updating from 0.4.0?[/b] Replace the old DLL with the new one. Bartender is optional.
 
 [b]Updating from 0.3.0?[/b] Replace the old install so its MCM page and reset script don’t get left behind. In Mod Organizer 2, choose [b]Replace[/b] when prompted. This version is a single DLL and uses the game’s HUD settings. If you prefer the individual layout and colour options, [url=https://github.com/Whackyorb/Fallout-3-Dialogue/releases/tag/v0.3.0]0.3.0 is still available[/url].
 

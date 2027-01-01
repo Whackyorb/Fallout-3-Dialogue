@@ -2,7 +2,7 @@
 // No global constructors. Only the diagnostic build uses Windows SEH.
 #include "dialogue.h"
 #include "captions.h"
-#include "scaleform.h"
+#include "hud_bounds.h"
 
 using namespace f3;
 using U32 = uint32_t;
@@ -52,6 +52,7 @@ constexpr size_t responseText = 0x693c30; // TESResponse::GetResponseText (22082
 constexpr size_t selectCall = 0x41568a;
 constexpr size_t currentInfo = 0x416600;  // GetCurrentTopicInfo (2196825)
 constexpr size_t gfxRelease = 0x1ad6bb0;
+constexpr size_t playUISound = 0x1086570; // F4SE ScaleformValue.cpp, 1.11.240
 constexpr size_t dialogueBaseCall = 0x1042efb, gameMenuBase = 0xa72640;
 constexpr size_t flatModel = 0x3273e40, hudModel = 0x3273eb8, assignFixedString = 0x167c380;
 
@@ -214,13 +215,13 @@ void setPreview(void* target, const char* prompt, const Info* info, U32 slot) {
 }
 
 bool decorate(ui::View* view, ui::Value*) {
-    ui::attach(view, resetPage,
+    if (!ui::attach(view, resetPage,
 #ifdef F3_DIAGNOSTICS
                [](const char* event, U32 id) { logLine(event, 4, id, ""); }
 #else
                nullptr
 #endif
-    );
+    )) ui::watchHUD(view);
     return true;
 }
 
@@ -337,7 +338,7 @@ bool installHudRenderer(Byte* bridge) {
 
 extern "C" {
 extern __declspec(dllexport) const PluginVersion F4SEPlugin_Version = {
-    1, 44, "F3dialog", "F3dialog", 0, 0, {runtime}, 0x790, {}, {}
+    1, 48, "F3dialog", "F3dialog", 0, 0, {runtime}, 0x790, {}, {}
 };
 
 __declspec(dllexport) bool F4SEPlugin_Load(const Interface* api) {
@@ -369,7 +370,13 @@ __declspec(dllexport) bool F4SEPlugin_Load(const Interface* api) {
         if (!enabled) logLine("pinning-unavailable", 4, 0, "");
     }
     if (!auditOnly) {
+        // An unavailable audio entry point must leave dialogue fully usable.
+        if (matches(playUISound, "\x48\x89\x5c\x24\x08\x57\x48\x83\xec\x50"
+                                 "\x48\x8b\xd9\xe8\x2e\x25\x7a\xff\x48\x85"))
+            ui::menuSound = reinterpret_cast<decltype(ui::menuSound)>(base + playUISound);
+        else logLine("menu-sound-unavailable", 4, 0, "");
         ui::prepare();
+        ui::prepareHUD();
         ui::appendCaption = appendCaption;
         auto* scaleform = static_cast<ui::Scaleform*>(api->query(2));
         ui::release = reinterpret_cast<ui::Release>(base + gfxRelease);
@@ -383,7 +390,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const Interface* api) {
 #ifdef F3_DIAGNOSTICS
     faults::start(base);
 #endif
-    logLine(auditOnly ? "audit" : "active-0.4.0", 4, 0, "");
+    logLine(auditOnly ? "audit" : "active-0.5.0", 4, 0, "");
     return true;
 }
 

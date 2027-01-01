@@ -82,8 +82,9 @@ class Fixture {
             function checkStyle(field:flash.text.TextField, original:String) {
                 check(field.text==original,"caption only, original case "+field.text);
                 var fmt=field.getTextFormat(0,field.text.length);
-                check(fmt.font=="$MAIN_Font_Bold" && fmt.bold && fmt.size==19,"Bold 19");
+                check(fmt.font=="$MAIN_Font" && fmt.size==20 && fmt.align==flash.text.TextFormatAlign.CENTER,"centred native loot type");
             }
+            var slotBounds:flash.geom.Rectangle=null;
             function populate(?overrideLine:String, overrideIndex:Int=3) {
                 var entries = [];
                 for (i in 0...4) {
@@ -126,6 +127,7 @@ class Fixture {
                 }
                 if (skillPage) Layout.skill_show(root,hud,height,width);
                 else Layout.show(root,hud,height,width);
+                slotBounds=list.GetClipByIndex(1).getBounds(root);
                 checkTints(true);
                 var colour:ColorTransform=list.transform.colorTransform;
                 colour.concat(hud.transform.colorTransform);
@@ -147,7 +149,7 @@ class Fixture {
                 check(bounds.containsRect(hud.getBounds(holder)), "full list inside registered area");
                 check(Math.abs(bounds.x+width/2)<0.2 && Math.abs(bounds.bottom-180)<2, "dialogue position");
                 check(hud.numChildren==2 && list.parent==hud && hud.bShowBrackets &&
-                    hud.bracketLineWidth==2 && hud.bracketCornerLength==4 && hud.BracketStyle=="vertical",
+                    hud.bracketLineWidth==2 && hud.bracketCornerLength==10 && hud.BracketStyle=="vertical",
                     "native thin brackets");
                 check(hud.parent==target && target.visible && target.mouseChildren, "live target");
                 check(Math.abs(bounds.width-width)<2 && Math.abs(bounds.height-height-14)<3, "fitted target");
@@ -167,12 +169,14 @@ class Fixture {
                 for (i in 0...4)
                     check(hud.choices.GetClipByIndex(i).scaleY==(i==1 ? 1 : 0), "only selected row");
                 var bounds:flash.geom.Rectangle=plain.getBounds(Lib.current);
-                check(bounds.top>=379 && bounds.bottom<=515, "clear crosshair and speaker");
-                check(Math.abs(bounds.x+bounds.width/2-640)<1 && Math.abs(bounds.bottom-514)<1,
-                    "bottom-aligned confirmation");
+                var chosen:flash.geom.Rectangle=row.getBounds(root);
+                check(Math.abs(chosen.x-slotBounds.x)<.1 && Math.abs(chosen.y-slotBounds.y)<.1 &&
+                    Math.abs(chosen.width-slotBounds.width)<.1 && Math.abs(chosen.height-slotBounds.height)<.1,
+                    "same slot, width and wrapping after selection");
                 check(Math.abs(bounds.height-row.height*hud.scaleY)<2, "no frame around highlight");
                 Lib.trace("confirmation "+bounds);
             }
+            var focusRows:Array<Int>=[];
             var t=0, clicked=0;
             var firstHeight:Float = 0, firstWidth:Float = 0;
             Lib.current.addEventListener(Event.ENTER_FRAME, function tick(_) {
@@ -181,13 +185,16 @@ class Fixture {
                 if (t<16) return;
                 if (hud==null) {
                     var src:Dynamic = holder.f3Source.content;
-                    if (src==null) return;
+                    if (src==null || holder.f3Loot.content==null) return;
+                    check(holder.f3Loot.content.stage==null, "HUD remains off stage");
                     check(src.stage==null, "workshop remains off stage");
                     if (!src.CaravanList_mc.initialized) {
                         check(t<80, "offstage init");
                         return;
                     }
-                    Layout.bind(root,press);
+                    Layout.bind(root,press,function(event:Event) {
+                        focusRows.push(holder.f3Hud.choices.selectedIndex);
+                    });
                     hud=holder.f3Hud;
                     populate();
                     firstHeight=target.height;
@@ -205,6 +212,7 @@ class Fixture {
                 }
                 if (calls.length==0) return;
                 if (clicked==0) {
+                    check(focusRows.join(",")=="0,1","one focus cue per highlighted row");
                     check(calls.join(",")=="2" && hud.choices.selectedIndex==1,"native click");
                     check(highlight(1)==usedAlpha,"same highlight on new and used replies");
                     var previous:Dynamic=hud.choices.GetClipByIndex(0);
@@ -260,13 +268,14 @@ class Fixture {
                     populate(longReply,1);
                     Layout.confirm(root,hud,800);
                     checkConfirmation(longReply);
-                    check(hud.scaleX<1 && hud.scaleX==hud.scaleY,"keep long replies clear of subtitles");
+                    check(hud.scaleX==1 && hud.scaleY==1,"preserve long reply size");
                     Layout.hide(root,hud);
                     populate("I need to find the trading post first.");
                     var longest:Dynamic=hud.choices.GetClipByIndex(3).textField;
                     check(target.width>320 && target.width<800 && longest.width-longest.textWidth>=6 &&
                         longest.width-longest.textWidth<=8, "fit the longest reply");
                     for (i in 0...4) select(i);
+                    check(focusRows.join(",")=="0,1","layout and confirmation stay silent");
                     check(calls.join(",")=="2,3,2,1,0", "controller slots");
                     Lib.trace("HUD passed");
                     Lib.current.removeEventListener(Event.ENTER_FRAME,tick);

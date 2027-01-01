@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "dialogue.h"
+#include "placement.h"
 
 // F4SE ScaleformMovie.h and ScaleformValue.h, Steam 1.11.240.
 // Only access movie objects from their current Scaleform callback.
@@ -93,12 +94,24 @@ inline constexpr size_t holderLength = sizeof(holder) - 1;
     X(row, rowPrefix, "") \
     X(rowColour, rowPrefix, ".transform.colorTransform") \
     X(textColour, rowPrefix, ".textField.transform.colorTransform") \
+    X(addPart, rowPrefix, ".addChild") \
+    X(removePart, rowPrefix, ".removeChild") \
+    X(border, rowPrefix, ".border") \
+    X(borderX, rowPrefix, ".border.x") X(borderY, rowPrefix, ".border.y") \
+    X(field, rowPrefix, ".textField") \
+    X(fieldX, rowPrefix, ".textField.x") X(fieldY, rowPrefix, ".textField.y") \
+    X(autoSize, rowPrefix, ".textField.autoSize") \
+    X(multiline, rowPrefix, ".textField.multiline") \
+    X(wrap, rowPrefix, ".textField.wordWrap") \
+    X(selectable, rowPrefix, ".textField.selectable") \
+    X(fieldMouse, rowPrefix, ".textField.mouseEnabled") \
     X(borderWidth, rowPrefix, ".border.width") \
     X(fieldWidth, rowPrefix, ".textField.width") \
     X(textWidth, rowPrefix, ".textField.textWidth") \
     X(lines, rowPrefix, ".textField.numLines") \
     X(rowY, rowPrefix, ".y") \
     X(rowScaleY, rowPrefix, ".scaleY") \
+    X(rowBounds, rowPrefix, ".getBounds") \
     X(rowHeight, rowPrefix, ".height")
 
 #define MENU_PATHS(X) \
@@ -120,8 +133,6 @@ inline constexpr size_t holderLength = sizeof(holder) - 1;
     X(bracketPaddingY, hudPrefix, "bracketPaddingY") \
     X(reply, hudPrefix, "reply") \
     X(replyText, hudPrefix, "reply.text") \
-    X(scaleX, hudPrefix, "scaleX") \
-    X(scaleY, hudPrefix, "scaleY") \
     X(bShowBrackets, hudPrefix, "bShowBrackets") \
     X(updateBrackets, hudPrefix, "UpdateBrackets") \
     X(x, hudPrefix, "x") \
@@ -129,6 +140,12 @@ inline constexpr size_t holderLength = sizeof(holder) - 1;
     X(colourSource, wheelPrefix, "SpeechChallengeAnim_mc.transform.colorTransform") \
     X(loader, wheelPrefix, "f3Source") \
     X(load, wheelPrefix, "f3Source.load") \
+    X(lootLoader, wheelPrefix, "f3Loot") \
+    X(loadLoot, wheelPrefix, "f3Loot.load") \
+    X(lootReady, wheelPrefix, "f3Loot.content.CenterGroup_mc.QuickContainerWidget_mc.ListItems_mc.ItemText3.ItemName_tf") \
+    X(donor, hudPrefix, "donor") \
+    X(itemName, hudPrefix, "donor.ItemName_tf") \
+    X(indicator, hudPrefix, "donor.SelectionIndicator_mc") \
     X(group, wheelPrefix, "f3Hud") \
     X(f3Event, wheelPrefix, "f3Event") \
     X(stopEvent, wheelPrefix, "f3Event.stopImmediatePropagation") \
@@ -237,6 +254,15 @@ inline bool call(Root& r, const char* path, const Value* args = nullptr, U32 n =
     Value result;
     return r.invoke(path, &result, args, n);
 }
+// getBounds returns a rectangle in the supplied root's coordinate space.
+// Only numeric values survive this callback.
+inline bool bounds(Root& r, const Value& root, const char* path, Box& area) {
+    Value rect;
+    return r.invoke(path,&rect,&root,1) && rect.objectOf(8) && r.set("root.f3Rect",&rect) &&
+           readNumber(r,"root.f3Rect.x",area.x) && readNumber(r,"root.f3Rect.y",area.y) &&
+           readNumber(r,"root.f3Rect.width",area.w) && readNumber(r,"root.f3Rect.height",area.h) &&
+           area.valid();
+}
 inline bool create(Root& r, Value& v, const char* name, U32 type, const Value* args = nullptr, U32 n = 0) {
     using Create = void (*)(Root*, Value*, const char*, const Value*, U32);
     reinterpret_cast<Create>(r.methods[0x2e])(&r, &v, name, args, n);
@@ -275,7 +301,7 @@ struct RGB {
     }
 };
 struct Handler {
-    Listener tick, press;
+    Listener tick, press, focus;
     RGB original, applied, palette;
     U32 colourCountdown, dimMask, checkMask;
     U32 busy, stamp, frames;
@@ -286,12 +312,15 @@ struct Handler {
     static constexpr Diagnostic log = nullptr;
 #endif
     enum State { pending, loading, bound, failed } state;
-    double artY, heldAlpha;
+    double artY, heldAlpha, listTop, rowTop, rowHeight;
+    Box selected;
+    Shift origin, appliedShift;
     int width;
     bool active, shown, settling, recoloured, keptVisible;
 };
 static_assert(offsetof(Listener, references) == 8 && offsetof(Args, values) == 0x20);
 inline Handler* current;
+inline void (*menuSound)(const char*);
 inline U32 revision;
 inline void promptsChanged() { __atomic_add_fetch(&revision, 1u, __ATOMIC_RELEASE); }
 
@@ -452,29 +481,59 @@ inline void restoreColour(Root& r, Handler& h) {
         applyRGB(r, destination, h.original, path);
 }
 
-inline bool listen(Root& r, const char* path, const char* event, Listener* listener, bool first = false) {
+inline bool listen(Root& r, const char* path, const char* event, Listener* listener, int priority = 0) {
     using Function = void (*)(Root*, Value*, Listener*, void*);
-    Value args[4] = {{}, {}, Value(false), Value(500)};
+    Value args[4] = {{}, {}, Value(false), Value(priority)};
     if (!string(r, args[0], event)) return false;
     reinterpret_cast<Function>(r.methods[0x30])(&r, &args[1], listener, nullptr);
-    return args[1].object && call(r, path, args, first ? 4 : 2);
+    return args[1].object && call(r, path, args, priority ? 4 : 2);
 }
 
-// Load the unmodified movie off stage. Its workshop screen, title,
-// confirmation prompt and button bar must never join the dialogue stage.
-inline bool load(Root& r) {
-    // Both movies define PlatformChangeEvent. Inherit the dialogue movie's
+// Keep the source movies off stage. Only the list and its row artwork
+// join the dialogue display tree.
+inline bool loadMovie(Root& r, const char* slot, const char* method, const char* asset) {
+    // The movies define PlatformChangeEvent. Inherit the dialogue movie's
     // type so the list accepts the existing stage's SetPlatform events.
     Value loader, path, parent, context[2] = {Value(false), {}}, args[2];
     return create(r, loader, "flash.display.Loader", 10) &&
-           r.set(paths.loader, &loader) &&
-           string(r, path, "Workshop_CaravanMenu.swf") &&
+           r.set(slot, &loader) &&
+           string(r, path, asset) &&
            create(r, args[0], "flash.net.URLRequest", 8, &path, 1) &&
            r.get(&parent, "root.loaderInfo.applicationDomain") &&
            parent.objectOf(8) &&
            create(r, context[1], "flash.system.ApplicationDomain", 8, &parent, 1) &&
            create(r, args[1], "flash.system.LoaderContext", 8, context, 2) &&
-           call(r, paths.load, args, 2);
+           call(r, method, args, 2);
+}
+inline bool load(Root& r) {
+    return loadMovie(r, paths.loader, paths.load, "Workshop_CaravanMenu.swf") &&
+           loadMovie(r, paths.lootLoader, paths.loadLoot, "HUDMenu.swf");
+}
+
+// QuickContainerItem.data sizes an inventory column on every selection.
+// Give its actual name and selection clips to the multiline scrolling entry
+// instead, so the list retains wrapping, hit testing and selection events.
+inline bool replacePart(Root& r, const Button& row, const char* slot, const char* source) {
+    Value old, part;
+    return r.get(&old, slot) && old.objectOf(10) && r.get(&part, source) && part.objectOf(10) &&
+           call(r, row.removePart, &old, 1) && r.set(slot, &part) &&
+           call(r, row.addPart, &part, 1);
+}
+inline constexpr int fieldInset = 20;
+// The unused caravan entries retain their original 1.25-unit left stroke.
+inline constexpr double rowOrigin = 1.25;
+inline bool bindLootRow(Root& r, int i) {
+    char path[] = "root.Menu_mc.FadeHolder_mc.f3Loot.content.CenterGroup_mc.QuickContainerWidget_mc.ListItems_mc.ItemText0";
+    path[sizeof(path)-2] += i;
+    const Button& row = buttons[i];
+    Value item;
+    return r.get(&item, path) && item.objectOf(10) && r.set(paths.donor, &item) &&
+           replacePart(r, row, row.border, paths.indicator) &&
+           replacePart(r, row, row.field, paths.itemName) &&
+           number(r, row.borderX, -rowOrigin) && number(r, row.borderY, 0) &&
+           number(r, row.fieldX, fieldInset/2-rowOrigin) && number(r, row.fieldY, 0) &&
+           text(r, row.autoSize, "none") && flag(r, row.multiline, true) &&
+           flag(r, row.wrap, true) && flag(r, row.selectable, false) && flag(r, row.fieldMouse, false);
 }
 inline bool mount(Root& r, const char* from, const char* to) {
     Value clip;
@@ -489,12 +548,12 @@ inline bool mount(Root& r, const char* from, const char* to) {
 // Compensate at the current width so the brackets stay centred.
 inline constexpr int minWidth = 320, maxWidth = 800, maxHeight = 440, bottom = 180;
 // Insets include the outer half of the native two-unit bracket stroke.
-inline constexpr int padX = 12, padY = 7, stroke = 1, fieldInset = 20;
+inline constexpr int padX = 12, padY = 7, stroke = 1;
 inline bool resize(Root& r, Handler& h, int width) {
     if (h.width == width) return true;
     const int listWidth = width - 2*padX;
     if (!number(r, paths.listBorderWidth, listWidth) ||
-        !number(r, paths.listX, padX+listWidth*0.005)) return false;
+        !number(r, paths.listBorderX, listWidth*0.005-rowOrigin)) return false;
     for (const auto& b : buttons)
         if (!number(r, b.borderWidth, listWidth) || !number(r, b.fieldWidth, listWidth-fieldInset))
             return false;
@@ -503,10 +562,9 @@ inline bool resize(Root& r, Handler& h, int width) {
 }
 // Measure the captions at full width. Keep the native
 // wrapping and row heights if any reply already needs more than one line.
-inline int fittedWidth(Root& r, const Button* only = nullptr) {
+inline int fittedWidth(Root& r) {
     double longest = 0;
     for (const auto& b : buttons) {
-        if (only && only != &b) continue;
         if (read(r, b.lines) != 1) return maxWidth;
         const double measured = read(r, b.textWidth);
         if (!(measured > 0 && measured < maxWidth)) return maxWidth;
@@ -527,21 +585,27 @@ inline bool bind(Root& r, Handler& h) {
     if (!text(r, paths.bracketStyle, "vertical")) return false;
     struct Setting { uint16_t offset, value; };
     static constexpr Setting settings[] = {
-        {offsetof(MenuPaths, bracketLineWidth), 2}, {offsetof(MenuPaths, bracketCornerLength), 4},
+        {offsetof(MenuPaths, bracketLineWidth), 2}, {offsetof(MenuPaths, bracketCornerLength), 10},
         {offsetof(MenuPaths, bracketPaddingX), padX-stroke}, {offsetof(MenuPaths, bracketPaddingY), padY-stroke},
-        {offsetof(MenuPaths, listY), padY}, {offsetof(MenuPaths, listBorderX), 0},
+        {offsetof(MenuPaths, listY), padY},
         {offsetof(MenuPaths, listBorderY), 0}, {offsetof(MenuPaths, listScrollUpY), 0}
     };
     for (const auto& setting : settings)
         if (!number(r, reinterpret_cast<const char*>(&paths) + setting.offset, setting.value)) return false;
-    if (!text(r, paths.listTextOption, "Multi-Line")) return false;
+    if (!number(r, paths.listX, padX+rowOrigin) || !text(r, paths.listTextOption, "Multi-Line")) return false;
     for (int i = 0; i < 4; ++i) {
         const Value index(i);
         Value entry;
         if (!r.invoke(paths.clipByIndex, &entry, &index, 1) ||
-            !entry.objectOf(10) || !r.set(buttons[i].row, &entry)) return false;
+            !entry.objectOf(10) || !r.set(buttons[i].row, &entry) || !bindLootRow(r, i)) return false;
     }
-    return listen(r, paths.listAddEventListener, "BSScrollingList::itemPress", &h.press, true);
+    if (!listen(r, paths.listAddEventListener, "BSScrollingList::itemPress", &h.press, 500)) return false;
+    // The list requests focus audio only on user navigation. Setting its
+    // selectedIndex while laying out a page or confirmation stays silent.
+    if (menuSound && !listen(r, paths.listAddEventListener, "BSScrollingList::playFocusSound", &h.focus)) {
+        if (h.log) h.log("focus-sound-unavailable", 0);
+    }
+    return true;
 }
 
 // SetEntryText accepts HTML. Escape literal markup in dialogue strings.
@@ -553,8 +617,6 @@ inline bool literal(Buffer& out, const char* p) {
     return true;
 }
 inline bool (*appendCaption)(Buffer&, U32, const char*);
-inline constexpr char captionStart[] = "<font face='$MAIN_Font_Bold' size='19'><b>";
-inline constexpr char captionEnd[] = "</b></font>";
 inline bool reply(Root& r, U32 index, Value& entry) {
     const auto& b = buttons[index];
     Value label;
@@ -563,9 +625,8 @@ inline bool reply(Root& r, U32 index, Value& entry) {
     if (!caption || !*caption) return false;
     Buffer line;
     line.clear();
-    return line.append(captionStart) &&
-           (appendCaption ? appendCaption(line, 3-index, caption) : literal(line, caption)) &&
-           line.append(captionEnd) && create(r, entry, "Object", 8) &&
+    return (appendCaption ? appendCaption(line, 3-index, caption) : literal(line, caption)) &&
+           create(r, entry, "Object", 8) &&
            r.set(paths.reply, &entry) && text(r, paths.replyText, line.bytes);
 }
 
@@ -601,8 +662,6 @@ inline void hide(Root& r, Handler& h) {
     if (h.held) {
         // InvalidateData lays out the four original rows on the next page.
         for (const auto& b : buttons) number(r, b.rowScaleY, 1);
-        number(r, paths.scaleX, 1);
-        number(r, paths.scaleY, 1);
         h.held = nullptr;
     }
 }
@@ -610,10 +669,20 @@ inline bool brackets(Root& r, bool enabled) {
     const Value update(true);
     return flag(r, paths.bShowBrackets, enabled) && call(r, paths.updateBrackets, &update, 1);
 }
-// The stock 720-unit HUD places the crosshair at 360, the speaker field
-// at 534 and FadeHolder's origin at 468. Leave 20 units clear at each end.
-inline constexpr int confirmationBottom = 534-20-468;
-inline constexpr int confirmationLimit = 534-360-2*20;
+// Convert a screen-space correction back into holder units using the
+// selected row's actual zoom. Always start at the original list position.
+inline bool avoidHUD(Root& r, Handler& h) {
+    if (!h.selected.valid()) return true;
+    Shift d{};
+    if (!hudLayout.resolve(h.selected,d)) return true;
+    if (d.x==h.appliedShift.x && d.y==h.appliedShift.y) return true;
+    const double x=h.origin.x+d.x*(h.width-2*padX)/h.selected.w;
+    const double y=h.origin.y+d.y*h.rowHeight/h.selected.h;
+    if (!number(r, paths.x,x) || !number(r, paths.y,y) ||
+        !number(r,replyHost.artY,y+padY+h.rowHeight/2)) return false;
+    h.appliedShift=d;
+    return true;
+}
 inline bool show(Root& r, Handler& h, double height) {
     const bool single = h.held != nullptr;
     const Button& host = single ? replyHost : listHost;
@@ -621,14 +690,12 @@ inline bool show(Root& r, Handler& h, double height) {
     if (!(height > 0 && height <= maxHeight) ||
         !readNumber(r, host.x, x) || !readNumber(r, host.y, y) ||
         !readNumber(r, host.artY, h.artY)) return false;
-    // The confirmation has no bracket margin. Anchor the visible row just
-    // above the subtitles, allowing wrapped replies to grow upwards.
-    const double scale = single && height > confirmationLimit ? confirmationLimit/height : 1;
-    const double top = (single ? confirmationBottom-(height+padY)*scale : bottom-2*padY-height)-y;
+    if (!single) h.listTop=bottom-2*padY-height;
+    const double top=h.listTop+(single ? h.rowTop : 0)-y;
+    h.origin={-h.width/2.0-x,top};
     if (!brackets(r, false) || !number(r, paths.listBorderHeight, height) ||
         !number(r, paths.listScrollDownY, height-8) || (!single && !brackets(r, true)) ||
-        (single && (!number(r, paths.scaleX, scale) || !number(r, paths.scaleY, scale))) ||
-        !number(r, paths.x, -h.width*scale/2-x) || !number(r, paths.y, top) ||
+        !number(r, paths.x, h.origin.x) || !number(r, paths.y, top) ||
         !moveGroup(r, host.add)) return false;
     h.shown = true;
     // Collapse the artwork inside Holder. Transforming Holder itself
@@ -636,21 +703,20 @@ inline bool show(Root& r, Handler& h, double height) {
     // The HUD renderer applies the slider to the composited result.
     // Keep Flash and the native background mask at full strength here.
     if (!number(r, host.scaleX, 0) || !number(r, host.scaleY, 0) ||
-        !number(r, host.artY, top+(padY+height/2)*scale) ||
+        !number(r, host.artY, top+padY+height/2) ||
         !flag(r, host.children, !single) || !flag(r, paths.visible, true) ||
         !number(r, host.opacity, 1)) return false;
     syncColour(r, h, true);
     h.colourCountdown = 1;
     return true;
 }
-inline bool fit(Root& r, Handler& h, const Button* only = nullptr) {
-    const int width = fittedWidth(r, only);
+inline bool fit(Root& r, Handler& h) {
+    const int width = fittedWidth(r);
     const int previous = h.width;
     if (width >= previous) return true;
     if (!resize(r, h, width)) return false;
     // Keep the previous width if a replacement font adds a line.
     for (const auto& b : buttons) {
-        if (only && only != &b) continue;
         if (read(r, b.lines) != 1) return resize(r, h, previous);
     }
     return true;
@@ -669,6 +735,13 @@ inline bool populate(Root& r, Handler& h) {
 
 inline bool confirm(Root& r, Handler& h, U32 index) {
     const auto& selected = buttons[index];
+    // Record the row before changing selection, siblings or parents.
+    if (!readNumber(r,selected.rowY,h.rowTop) || !readNumber(r,selected.rowHeight,h.rowHeight) ||
+        !(h.rowTop>=0 && h.rowTop<maxHeight && h.rowHeight>0 && h.rowHeight<=maxHeight)) return false;
+    h.appliedShift={};
+    Value root;
+    if (!r.get(&root,"root") || !root.objectOf(10) || !bounds(r,root,selected.rowBounds,h.selected))
+        h.selected={};
     // Hiding the shaded target removes its background. Reuse the same
     // selected row under the unshaded button for the native fade.
     detach(r, h);
@@ -681,8 +754,7 @@ inline bool confirm(Root& r, Handler& h, U32 index) {
         if (!number(r, b.rowY, 0) ||
             (&b != &selected && !number(r, b.rowScaleY, 0))) return false;
     }
-    if (!fit(r, h, &selected)) return false;
-    if (!show(r, h, read(r, selected.rowHeight))) return false;
+    if (!show(r,h,h.rowHeight) || !avoidHUD(r,h)) return false;
     if (h.log) h.log("hud-confirm", index);
     return true;
 }
@@ -719,23 +791,29 @@ struct Unlock {
     Handler* h;
     ~Unlock() { __atomic_store_n(&h->busy, 0u, __ATOMIC_RELEASE); }
 };
-inline void press(Listener* listener, Args* args) {
+inline void listEvent(Listener* listener, Args* args) {
     auto* h = listener->owner;
     if (!args || !args->movie || !args->movie->root || !args->count || !args->values) return;
     Root& r = *args->movie->root;
-    // The list's original event handler would open a destination prompt.
-    // Consume this one event before that listener can run.
-    Value empty;
-    empty.type = 1;
-    if (!r.set(paths.f3Event, args->values)) return;
-    const bool stopped = call(r, paths.stopEvent);
-    r.set(paths.f3Event, &empty);
-    if (!stopped || h != __atomic_load_n(&current, __ATOMIC_ACQUIRE) ||
+    if (listener == &h->press) {
+        // Consume only itemPress before the workshop destination prompt.
+        Value empty;
+        empty.type = 1;
+        if (!r.set(paths.f3Event, args->values)) return;
+        const bool stopped = call(r, paths.stopEvent);
+        r.set(paths.f3Event, &empty);
+        if (!stopped) return;
+    }
+    if (h != __atomic_load_n(&current, __ATOMIC_ACQUIRE) ||
         __atomic_exchange_n(&h->busy, 1u, __ATOMIC_ACQUIRE)) return;
     Unlock unlock{h};
     if (!h->shown || h->held || h->stamp != __atomic_load_n(&revision, __ATOMIC_ACQUIRE)) return;
     const double index = read(r, paths.listSelectedIndex);
     if (!(index >= 0 && index < 4) || index != int(index)) return;
+    if (listener == &h->focus) {
+        if (menuSound) menuSound("UIMenuFocus");
+        return;
+    }
     Value input[2] = {{}, Value(true)}, handled;
     if (!string(r, input[0], bindings[int(index)].action)) return;
     constexpr auto path = "root.Menu_mc.ProcessUserEvent";
@@ -760,6 +838,8 @@ inline void frame(Listener* listener, Args* args) {
         __atomic_exchange_n(&h->busy, 1u, __ATOMIC_ACQUIRE)) return;
     Unlock unlock{h};
     if (h->state == Handler::failed) return;
+    hudLayout.advance(h->state==Handler::bound && (h->shown || h->settling),
+                      h->held!=nullptr || !h->shown);
     Root& r = *args->movie->root;
     const U32 stamp = __atomic_load_n(&revision, __ATOMIC_ACQUIRE);
     // A single selected reply can remain opaque while the others fade.
@@ -808,6 +888,9 @@ inline void frame(Listener* listener, Args* args) {
             // walking away can fade all four without selecting any of them.
             for (U32 i = 0; i < 4; ++i) {
                 if (!chosen(r, buttons[i])) continue;
+                // All input devices reach the chosen timeline once. Mouse
+                // itemPress only forwards the action to DialogueMenu.
+                if (menuSound) menuSound("UIMenuOK");
                 if (!confirm(r, *h, i)) {
                     if (h->log) h->log("hud-confirm-failed", i);
                     hide(r, *h);
@@ -821,6 +904,7 @@ inline void frame(Listener* listener, Args* args) {
             hide(r, *h);
             return;
         }
+        if (!avoidHUD(r,*h)) { hide(r,*h); return; }
         keepReplyVisible(r, *h);
         if (fade != h->heldAlpha) {
             if (!number(r, replyHost.opacity, fade)) { hide(r, *h); return; }
@@ -829,8 +913,9 @@ inline void frame(Listener* listener, Args* args) {
         return;
     }
     if (h->state == Handler::loading) {
-        Value ready;
-        if (!r.get(&ready, paths.caravanReady) || ready.type != 2 || !ready.boolean) {
+        Value ready, loot;
+        if (!r.get(&ready, paths.caravanReady) || ready.type != 2 || !ready.boolean ||
+            !r.get(&loot, paths.lootReady) || !loot.objectOf(10)) {
             if (++h->frames >= 45) fallback(*h, r);
             return;
         }
@@ -863,13 +948,13 @@ inline void frame(Listener* listener, Args* args) {
 
 // Keep a process-lifetime reference per listener. A replaced movie may
 // finish dispatching after its successor has already attached.
-inline Dispatch tickDispatch, pressDispatch;
+inline Dispatch tickDispatch, listDispatch;
 inline void prepare() {
     // Bind callbacks once at load time so the DLL needs no saved pointers.
     preparePaths();
     auto destroy = [](Listener*, U32){};
     tickDispatch = {destroy, frame};
-    pressDispatch = {destroy, press};
+    listDispatch = {destroy, listEvent};
 }
 inline Handler handlers[8]{};
 inline bool attach(View* view, void (*reset)(), Diagnostic log) {
@@ -888,10 +973,12 @@ inline bool attach(View* view, void (*reset)(), Diagnostic log) {
         Unlock unlock{&h};
         if (!h.tick.methods) {
             h.tick = {&tickDispatch, 1, &h};
-            h.press = {&pressDispatch, 1, &h};
+            h.press = {&listDispatch, 1, &h};
+            h.focus = {&listDispatch, 1, &h};
         }
         if (__atomic_load_n(&h.tick.references, __ATOMIC_ACQUIRE) != 1 ||
-            __atomic_load_n(&h.press.references, __ATOMIC_ACQUIRE) != 1) continue;
+            __atomic_load_n(&h.press.references, __ATOMIC_ACQUIRE) != 1 ||
+            __atomic_load_n(&h.focus.references, __ATOMIC_ACQUIRE) != 1) continue;
         h.state = Handler::pending;
         h.held = nullptr;
         h.keptVisible = false;

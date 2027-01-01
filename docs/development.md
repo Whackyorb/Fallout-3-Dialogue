@@ -10,7 +10,7 @@ Fallout 4’s [record definitions in xEdit](https://github.com/TES5Edit/TES5Edit
 
 ## Native HUD
 
-[The Scaleform callback](../src/scaleform.h) recognises DialogueMenu by its four button hints. On the first fade it loads the installed `Workshop_CaravanMenu.swf` off stage. The child application domain inherits DialogueMenu’s platform events. The workshop screen never opens. It moves only `CaravanList_mc` into a `Shared.AS3.BSUIComponent` from DialogueMenu. The component draws vertical brackets with a two-unit stroke and four-unit corners. The list sits 12 movie units inside each side and 7 units inside the top and bottom, including the outer edge of the stroke. The bottom edge sits at y = 180 in FadeHolder coordinates. While the list is visible, the collapsed wheel artwork sits inside the list so its origin cannot extend the shaded area. The scene stays in focus.
+[The Scaleform callback](../src/scaleform.h) recognises DialogueMenu by its four button hints. On the first fade it loads the installed `Workshop_CaravanMenu.swf` and `HUDMenu.swf` off stage. Both child domains inherit DialogueMenu’s platform events. It moves `CaravanList_mc` into a `Shared.AS3.BSUIComponent` from DialogueMenu, then mounts the name field and selection indicator from each of four QuickContainer rows inside the scrolling entries. It restores the wheel if either source fails to load or a required clip is missing. The component draws vertical brackets with a two-unit stroke and ten-unit corners. The list sits 12 movie units inside each side and 7 units inside the top and bottom, including the outer edge of the stroke. The bottom edge sits at y = 180 in FadeHolder coordinates. While the list is visible, the collapsed wheel artwork sits inside the list so its origin cannot extend the shaded area. The scene stays in focus.
 
 The [original workshop screen](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_140c00000_0_f4.cpp#L217-L234) sets up its HUD filters in C++. Moving the Flash clips leaves those filters behind. Fallout [registers the four dialogue buttons](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_141260000_b_o2.cpp#L232-L246) and [skips invisible or transparent controls](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_1420f0000_1_f2.cpp#L110-L129). The adapter asks for [native shading](https://github.com/momusdigital/f4_decomp/blob/3a69ff05057d20471ef0bd81cc7dba98ae47e6a1/src/f4staging/f4blk_1420f0000_1_f4.cpp#L901-L907) on `Question` during movie initialisation. While choices are up it attaches the list to that button, collapses the old artwork and keeps the outer button at full alpha. Between pages it detaches the list and restores the artwork so the hidden rows cannot affect the selected reply’s bounds.
 
@@ -30,11 +30,13 @@ On 1.11.240, DialogueMenu inherits the flat screen model. The plugin intercepts 
 
 If the call or either model lookup differs on disk, the HUD model is missing or another mod has already selected a custom renderer, the plugin leaves the renderer alone. The list can still work, but the HUD slider may have no effect on that layer.
 
-The list uses the loading tips’ `$MAIN_Font_Bold` at size 19. DialogueMenu uppercases both the button data and the label. [Captions](../src/captions.h) keeps a copy of the four original previews and checks each against the visible label with a case-insensitive Unicode comparison. If the game expands a quest alias or the label differs, the final game text wins and may still be uppercase. No case is guessed.
+The loot menu’s `ItemName_tf` supplies the centred `$MAIN_Font` at size 20. The scrolling entry controls `SelectionIndicator_mc` and text wrapping, so hovering cannot reset a long reply to the width of the inventory column. DialogueMenu uppercases both the button data and the label. [Captions](../src/captions.h) keeps a copy of the four original previews and checks each against the visible label with a case-insensitive Unicode comparison. If the game expands a quest alias or the label differs, the final game text wins and may still be uppercase. No case is guessed.
 
-The DLL stores the common parts of Scaleform paths once. At registration the plugin builds the full paths for the menu and its four buttons, then reuses them on each frame. Each entry contains only the formatted caption. Switching input devices leaves the list intact.
+The DLL stores the common parts of Scaleform paths once. At registration the plugin builds the full paths for the menu and its four buttons, then reuses them on each frame. Each entry contains only the escaped caption. Switching input devices leaves the list intact.
 
 Fallout’s list positions the replies, handles rollover and determines which row was clicked. The plugin measures the four replies at the original 800-unit width. For a single-line page, the longest caption’s `textWidth` alone determines the new width, with room for margins and a minimum of 320 units. The plugin keeps the full width if any line wraps or measurement fails. The highlight, click targets and brackets resize together. The height comes from `shownItemsHeight`. An item press is consumed before the workshop confirmation handler. The plugin calls the original dialogue `ProcessUserEvent` for the matching press and release. Keyboard and controller events continue to go straight to DialogueMenu.
+
+The list sends `BSScrollingList::playFocusSound` when the player moves to another row. F3dialog plays `UIMenuFocus` on that event and `UIMenuOK` once when the chosen reply enters `slowHideButton`. This gives mouse, keyboard and controller selections a single confirmation. Rebuilding a page, changing the selection during a fade and walking away stay silent. The plugin checks the 1.11.240 signature of [F4SE’s PlayUISound](https://github.com/ianpatt/f4se/blob/master/f4se/ScaleformValue.cpp) before calling it. Fallout supplies both sounds.
 
 The adapter waits one frame for new captions when the page changes. If loading times out, a required control is absent or all four replies don’t fit, the wheel is restored for that movie. A native runtime crash cannot be recovered this way.
 
@@ -42,7 +44,11 @@ When the game starts a button’s `slowHideButton` timeline, the plugin collapse
 
 Only the nested `Holder.Button_mc` artwork is collapsed. Changing the transform on `Holder` itself can interrupt the alpha animation that drives the fade. The plugin restores each button’s artwork and tint when the list leaves it.
 
-On the stock 1280 × 720 HUD the crosshair sits at y = 360 and the speaker field starts at y = 534. The confirmation ends at y = 514, leaving 20 movie units above the speaker field. Wrapped replies extend upwards and keep their normal size up to a height of 134 units. Taller replies scale down uniformly to stay below the crosshair. Mods that move the crosshair or subtitles can change the available space.
+Before moving the list, the plugin records the row’s offset, height and bounds in the dialogue movie. It keeps the current list width and uses the original row position and wrapping. The fade follows the same scale as the choices.
+
+[The HUD listener](../src/hud_bounds.h) reads visible stock clips after other layout handlers and measures the text in the two subtitle fields. It ignores editor previews and passes only numeric rectangles to the dialogue callback. Both movies use a 1280 × 720 design space. The listener samples every fourth frame while the list is open and every frame during the fade. Measurements expire after six dialogue frames.
+
+[Placement](../src/placement.h) leaves a clear row in place. When a row overlaps visible HUD content it looks for the closest position on screen with six units of clearance, then tries an exact fit. If every position overlaps, it minimises the covered area. The plugin converts the displacement to local units using the measured row scale and reapplies it from the original position each frame. A subtitle can appear or disappear during the fade without changing the saved layout.
 
 The release contains only the DLL. Fallout supplies the artwork and list code. Clang and LLD use ThinLTO to optimise for size. The DLL exports its version as read-only data because [F4SE copies it before validation](https://github.com/ianpatt/f4se/blob/master/f4se/PluginManager.cpp#L491-L497).
 
@@ -54,7 +60,7 @@ Use Python 3.10+, GNU Make 4.3+, Clang with a Windows x64 target, a matching LLD
 
 The diagnostic DLL and Windows test hosts use GNU ld with `i386pep` support. Use a C++20 compiler for the resolver and Scaleform tests. The native plugin itself uses C++17. The build does not require game files. If the Zopfli command is installed, the packager uses it to make a smaller standard Deflate ZIP. Otherwise it uses Python’s level 9 compression. Both produce the same DLL.
 
-Run `make release` for `dist/F3dialog-0.4.0.zip`. Set `MINGW_LIB` to the directory containing `libkernel32.a` and `libmsvcrt.a` if needed. Run `make test` for the resolver, menu lifecycle, input, fallback and package checks.
+Run `make release` for `dist/F3dialog-0.5.0.zip`. Set `MINGW_LIB` to the directory containing `libkernel32.a` and `libmsvcrt.a` if needed. Run `make test` for the resolver, menu lifecycle, HUD placement, input, fallback and package checks.
 
 ### Integration tests
 
@@ -68,7 +74,7 @@ npm install --prefix build --ignore-scripts --no-save @ruffle-rs/ruffle@0.8.0 pl
 make test-menu DATA="/path/to/Fallout 4/Data"
 ```
 
-The test player reads both installed movies and the English font library from `Fallout4 - Interface.ba2`. It replays the native mounting calls generated by the C++ fixture, then checks the registered button’s alpha, bounds, wrapping, mouse selection, a shorter second page and a controller change. It checks that every row contains the original caption alone and that the panel stays centred. The first page includes yellow and red speech checks. The second page checks that the colours have cleared. The test uses simulated tints and checks for full Flash alpha on the list, brackets and background target. The player has no Fallout HUD shader. The screenshot is saved to `build/native-hud.png`. In Fallout 4 compare the panel and selected reply with the crosshair and subtitles at low, medium and full HUD opacity. Repeat in power armour.
+The test player reads the dialogue, workshop and HUD movies, their condition clips and the English font library from `Fallout4 - Interface.ba2`. It replays the native mounting calls generated by the C++ fixture, then checks the registered button’s alpha, bounds, wrapping, mouse selection, a shorter second page and a controller change. It checks that every row contains the original caption alone and that the panel stays centred. The first page includes yellow and red speech checks. The second page checks that the colours have cleared. The test uses simulated tints and checks for full Flash alpha on the list, brackets and background target. The tests count focus requests and confirmation calls. Check volume and playback in game. The player has no Fallout HUD shader. Screenshots include `build/native-hud.png` and `build/native-confirm.png`. In Fallout 4 compare the panel and selected reply with the crosshair and subtitles at low, medium and full HUD opacity. Repeat in power armour.
 
 ## English data scan
 
@@ -89,14 +95,15 @@ The count includes only topics referenced by player dialogue actions (type 3). N
 
 ## Diagnostics
 
-`make diagnostics` creates `dist/F3dialog-0.4.0-diag.zip` with the diagnostic DLL and an empty `F4SE/Plugins/F3dialog.debug` marker. The release has no logging. The diagnostic build appends to two files in the game’s working directory.
+`make diagnostics` creates `build/diagnostics/F3dialog-0.5.0-diag.zip` with the diagnostic DLL and an empty `F4SE/Plugins/F3dialog.debug` marker. The release has no logging. The diagnostic build appends to two files in the game’s working directory.
 
-- In `F3dialog.log`, start at the latest `active-0.4.0`. Look for `hud-watching`, `hud-request`, `hud-loaded`, `hud-bound` and `hud-page`. A `wheel-fallback` entry means setup or population failed. The value counts loading frames.
+- In `F3dialog.log`, start at the latest `active-0.5.0`. Look for `hud-watching`, `hud-request`, `hud-loaded`, `hud-bound` and `hud-page`. A `wheel-fallback` entry means setup or population failed. The value counts loading frames.
 - `hud-confirm` records the highlighted row from 0 at the top to 3 at the bottom. `hud-confirm-failed` means the panel could not be fitted and was hidden.
 - `hud-dim-mask` identifies the rows dimmed on a page. From top to bottom the bits are 1, 2, 4 and 8. For example, 5 means the first and third replies.
 - `hud-check-colour` records the row and the game’s tint as `IIRRGGBB`, with 00 for the top row and 03 for the bottom. On these pages `hud-colour-applied` should read `00FFFFFF` for the shared parent. `hud-check-tint-failed` indicates a fallback to the common HUD tint.
 - `hud-colour-source`, `hud-colour-before` and `hud-colour-applied` report the reference, original and resulting Flash colours in `00RRGGBB` format. `hud-colour-mismatch` gives the unexpected value read back. Separate messages identify failures to read either clip, assign the new colour or verify the result.
 - `hud-renderer` confirms the dialogue movie uses the HUD screen model. `hud-renderer-unchanged` means a model was missing or a different renderer was already in use. `hud-renderer-unavailable` means the constructor hook could not be installed.
+- `menu-sound-unavailable` means the game audio signature did not match. `focus-sound-unavailable` means the list could not register for focus cues. Both leave reply selection available.
 - `hud-alpha` is the list’s Flash alpha before compositing. It should stay at `00000064` (100%) while the menu is open, even with the HUD slider turned down.
 - `hud-shade-request` confirms the Flash property was set and read back. `hud-shade-unavailable` means that check failed. `hud-plain-request` and `hud-plain-unavailable` report the corresponding check for the unshaded confirmation control. The game applies the shading separately. The first four hexadecimal digits of `hud-bounds` give the registered width and the last four give its height in movie units. For example, `032000AB` means 800 by 171.
 - `prompt-start` and `prompt-ready` record each slot update. `unreadable-response` marks a guarded lookup failure. `preview-held` and `variant-held` mark a reused random preview and a preserved choice. Normal debug logging excludes dialogue text.

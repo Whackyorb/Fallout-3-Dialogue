@@ -64,7 +64,7 @@ static int test() {
     if (dll == preferred) return 44;
     auto load = reinterpret_cast<bool(*)(Interface*)>(GetProcAddress(dll, "F4SEPlugin_Load"));
     auto* version = static_cast<U32*>(GetProcAddress(dll, "F4SEPlugin_Version"));
-    if (!version || version[0] != 1 || version[1] != 44 || version[132] != 0x010b0f00 || !load) return 2;
+    if (!version || version[0] != 1 || version[1] != 48 || version[132] != 0x010b0f00 || !load) return 2;
     Interface api{0x790, 0, 0, 0, query, handle};
     if (load(&api)) return 3;
     api.runtime = 0x010b0f00;

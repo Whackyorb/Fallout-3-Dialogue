@@ -1,4 +1,6 @@
 # Build on Linux using the MinGW-w64 KERNEL32 and MSVCRT import libraries.
+VERSION = 0.5.0
+HEADERS = src/dialogue.h src/captions.h src/scaleform.h src/placement.h src/hud_bounds.h
 WINE = WINEPREFIX="$(CURDIR)/build/wine" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' DISPLAY='' WAYLAND_DISPLAY='' wine64
 HAXE ?= $(or $(firstword $(wildcard build/haxe_*/haxe)),haxe)
 MINGW_LIB ?= /usr/x86_64-w64-mingw32/sys-root/mingw/lib
@@ -15,44 +17,48 @@ LLD ?= ld.lld
 
 .PHONY: all release diagnostics test test-host test-menu audit
 all: release
-release: dist/F3dialog-0.4.0.zip
+release: dist/F3dialog-$(VERSION).zip
 
 build dist:
 	mkdir -p $@
 
-build/F3dialog.dll: src/plugin.cpp src/dialogue.h src/captions.h src/scaleform.h Makefile | build
+build/F3dialog.dll: src/plugin.cpp $(HEADERS) Makefile | build
 	clang++ $(WIN) $(SMALL) -c $< -o build/plugin.o
 	$(LLD) -m i386pep $(LINK) --dll -e DllMain -s --gc-sections -o $@ build/plugin.o $(LIBS)
 
-diagnostics: dist/F3dialog-0.4.0-diag.zip
+diagnostics: build/diagnostics/F3dialog-$(VERSION)-diag.zip
 
-dist/F3dialog-0.4.0-diag.zip: build/diagnostics/F3dialog.dll tools/package.py | dist
+build/diagnostics/F3dialog-$(VERSION)-diag.zip: build/diagnostics/F3dialog.dll tools/package.py
 	python3 tools/package.py $@ --diagnostics
 
-build/diagnostics/F3dialog.dll: src/plugin.cpp src/diagnostics.h src/dialogue.h src/captions.h src/scaleform.h Makefile | build
+build/diagnostics/F3dialog.dll: src/plugin.cpp src/diagnostics.h $(HEADERS) Makefile | build
 	mkdir -p $(@D)
 	clang++ $(WIN) -funwind-tables -O2 -DF3_DIAGNOSTICS -c $< -o $(@D)/plugin.o
 	ld -mi386pep $(LINK) --dll -e DllMain -s -o $@ $(@D)/plugin.o $(LIBS)
 
-dist/F3dialog-0.4.0.zip: build/F3dialog.dll tools/package.py | dist
+dist/F3dialog-$(VERSION).zip: build/F3dialog.dll tools/package.py | dist
 	python3 tools/package.py $@
 
 build/tests: tests/resolver.cpp src/dialogue.h | build
 	$(CXX) -std=c++20 -Isrc -Wall -Wextra -Werror $< -o $@
 
-build/scaleform-tests: tests/scaleform.cpp src/scaleform.h src/dialogue.h Makefile | build
+build/scaleform-tests: tests/scaleform.cpp src/scaleform.h src/placement.h src/hud_bounds.h src/dialogue.h Makefile | build
 	$(CXX) -DF3_DIAGNOSTICS -std=c++20 -Isrc -Wall -Wextra -Werror $< -o $@
 
-test: build/tests build/scaleform-tests all diagnostics
+build/placement-tests: tests/placement.cpp src/scaleform.h src/placement.h src/hud_bounds.h src/dialogue.h Makefile | build
+	$(CXX) -std=c++20 -Isrc -Wall -Wextra -Werror $< -o $@
+
+test: build/tests build/scaleform-tests build/placement-tests all diagnostics
 	./build/tests
 	./build/scaleform-tests
+	./build/placement-tests
 	python3 -m unittest discover -s tests
 
 HOST_SECTIONS = --section-start=.fixture=0x140100000 --section-start=.gfxtest=0x141ad0000 \
                 --section-start=.menubase=0x140a72000 --section-start=.dialog=0x141042000 \
-                --section-start=.fixed=0x14167c000 --section-start=.models=0x143273000
+                --section-start=.fixed=0x14167c000 --section-start=.models=0x143273000 --section-start=.audio=0x141086000
 build/diagnostics/host.exe: HOST_FLAGS = -DF3_DIAGNOSTICS
-build/host.exe build/diagnostics/host.exe: tests/host.cpp tests/host.s src/dialogue.h src/captions.h src/scaleform.h Makefile | build
+build/host.exe build/diagnostics/host.exe: tests/host.cpp tests/host.s $(HEADERS) Makefile | build
 	mkdir -p $(@D)
 	clang++ $(WIN) $(HOST_FLAGS) -funwind-tables -O2 -c tests/host.cpp -o $(@D)/host.o
 	clang $(TARGET) -c tests/host.s -o $(@D)/calls.o

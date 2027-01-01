@@ -25,12 +25,14 @@ function stockMovies() {
         const names = new Map([
             ["interface/dialoguemenu.swf", "stock.swf"],
             ["interface/fonts_en.swf", "fonts_en.swf"],
+            ["interface/hudmenu.swf", "HUDMenu.swf"],
             ["interface/workshop_caravanmenu.swf", "Workshop_CaravanMenu.swf"]
         ]);
         for (let i = 0; i < count; i++) {
             const length = read(pos, 2).readUInt16LE();
             const name = read(pos + 2, length).toString().toLowerCase().replaceAll("\\", "/");
             pos += length + 2;
+            if (name.startsWith("interface/components/conditionclips/")) names.set(name, path.basename(name));
             if (!names.has(name)) continue;
             const start = Number(entries.readBigUInt64LE(i * 36 + 16));
             const packed = entries.readUInt32LE(i * 36 + 24);
@@ -82,7 +84,8 @@ async function test() {
                       backgroundColor: "#363f37", letterbox: "off"
                     }};</script><script src="/ruffle.js"></script>` });
             }
-            if (movies.has(file)) return route.fulfill({body: movies.get(file), contentType: "application/x-shockwave-flash"});
+            const swf = movies.get(file) || movies.get(file.toLowerCase());
+            if (swf) return route.fulfill({body: swf, contentType: "application/x-shockwave-flash"});
             const src = file === "test.swf" ? path.join(build, file) :
                 path.join(build, "node_modules/@ruffle-rs/ruffle", file);
             if (!fs.existsSync(src) || !fs.statSync(src).isFile()) return route.abort();
@@ -107,6 +110,7 @@ async function test() {
         assert.deepEqual(errors, []);
         assert.ok(highlighted, "used reply highlighted");
         await page.screenshot({path:path.join(build,"native-used.png"),clip:{x:212,y:360,width:856,height:350}});
+        await page.mouse.move(used[0]+5,used[1]);
         await page.mouse.move(...target);
         await page.waitForTimeout(170);
         await page.screenshot({path:path.join(build,"native-hud.png"),clip:{x:212,y:360,width:856,height:350}});
@@ -114,11 +118,11 @@ async function test() {
         for (let i=0; i<100 && !errors.length && !confirmed; ++i) await page.waitForTimeout(40);
         assert.deepEqual(errors, []);
         assert.ok(confirmed, "confirmation shown");
-        await page.screenshot({path:path.join(build,"native-confirm.png"),clip:{x:212,y:360,width:856,height:180}});
+        await page.screenshot({path:path.join(build,"native-confirm.png"),clip:{x:212,y:360,width:856,height:350}});
         for (let i=0; i<100 && !errors.length && !events.length; ++i) await page.waitForTimeout(80);
         assert.deepEqual(errors, []);
         assert.deepEqual(events, ["passed"]);
-        console.log("Text-only HUD, wrapping, highlights, skill colours, confirmation and controller routing passed.");
+        console.log("Text-only HUD, wrapping, highlight sounds, skill colours, confirmation and controller routing passed.");
     } finally {
         await browser.close();
     }
